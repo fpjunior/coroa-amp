@@ -1,0 +1,66 @@
+#include "PluginEditor.h"
+
+CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
+    : AudioProcessorEditor (&p), processor (p)
+{
+    auto setup = [this] (juce::Slider& s, juce::Label& l, const juce::String& name)
+    {
+        s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 70, 20);
+        addAndMakeVisible (s);
+        l.setText (name, juce::dontSendNotification);
+        l.setJustificationType (juce::Justification::centred);
+        addAndMakeVisible (l);
+    };
+
+    setup (inputSlider,  inputLabel,  "INPUT");
+    setup (driveSlider,  driveLabel,  "DRIVE");
+    setup (bassSlider, bassLabel, "BASS");
+    setup (midSlider, midLabel, "MID");
+    setup (trebleSlider, trebleLabel, "TREBLE");
+    setup (delaySlider, delayLabel, "DELAY");
+    setup (outputSlider, outputLabel, "OUTPUT");
+
+    inputAtt  = std::make_unique<SliderAttachment> (processor.apvts, "inputGain",  inputSlider);
+    driveAtt  = std::make_unique<SliderAttachment> (processor.apvts, "drive",      driveSlider);
+    bassAtt = std::make_unique<SliderAttachment> (processor.apvts, "bass", bassSlider);
+    midAtt = std::make_unique<SliderAttachment> (processor.apvts, "mid", midSlider);
+    trebleAtt = std::make_unique<SliderAttachment> (processor.apvts, "treble", trebleSlider);
+    delayAtt = std::make_unique<SliderAttachment> (processor.apvts, "delayMix", delaySlider);
+    outputAtt = std::make_unique<SliderAttachment> (processor.apvts, "outputGain", outputSlider);
+
+    setSize (820, 340);
+}
+
+void CoroaAmpEditor::paint (juce::Graphics& g)
+{
+    g.fillAll (juce::Colour (0xff10241a)); // verde escuro, cara de passaporte/estrada
+    g.setColour (juce::Colour (0xffd4af37)); // dourado
+    g.setFont (juce::FontOptions (30.0f, juce::Font::bold));
+    g.drawText ("COROA AMP", getLocalBounds().removeFromTop (64),
+                juce::Justification::centred, false);
+    g.setFont (juce::FontOptions (13.0f));
+    g.setColour (juce::Colours::white.withAlpha (0.8f));
+    g.drawText ("timbres do Junior Coroa para culto e palco",
+                getLocalBounds().withTrimmedTop (52).removeFromTop (24),
+                juce::Justification::centred, false);
+}
+
+void CoroaAmpEditor::resized()
+{
+    auto area = getLocalBounds().withTrimmedTop (90).reduced (30, 10);
+    const int w = area.getWidth() / 7;
+    auto place = [&] (juce::Slider& s, juce::Label& l)
+    {
+        auto col = area.removeFromLeft (w);
+        l.setBounds (col.removeFromBottom (24));
+        s.setBounds (col);
+    };
+    place (inputSlider, inputLabel);
+    place (driveSlider, driveLabel);
+    place (bassSlider, bassLabel);
+    place (midSlider, midLabel);
+    place (trebleSlider, trebleLabel);
+    place (delaySlider, delayLabel);
+    place (outputSlider, outputLabel);
+}
