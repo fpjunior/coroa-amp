@@ -31,6 +31,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
         juce::ParameterID { "delayMix", 1 }, "Delay",
         juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f));
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "reverbMix", 1 }, "Reverb",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "outputGain", 1 }, "Output",
         juce::NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f));
     return { params.begin(), params.end() };
@@ -64,6 +67,7 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const float bassDb = apvts.getRawParameterValue ("bass")->load();
     const float midDb = apvts.getRawParameterValue ("mid")->load();
     const float trebleDb = apvts.getRawParameterValue ("treble")->load();
+    const float reverbMix = apvts.getRawParameterValue ("reverbMix")->load() / 100.0f * 0.6f;
     const float delayMix = apvts.getRawParameterValue ("delayMix")->load() / 100.0f * 0.5f;
     const int delaySamples = (int) (currentSampleRate * 0.375); // colcheia pontuada a 80bpm aprox.
 
@@ -96,6 +100,11 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                 delayWrite = (delayWrite + 1) % delayBuffer.size();
                 x = x * (1.0f - delayMix) + delayed * delayMix;
             }
+            // reverb simples: rede de realimentacao com lowpass (ambiente de igreja)
+            st.verb += 0.08f * (x - st.verb);
+            float wet = st.verb * 0.7f + st.verb2 * 0.3f;
+            st.verb2 += 0.03f * (st.verb - st.verb2);
+            x = x * (1.0f - reverbMix) + wet * reverbMix;
             data[i] = x * outGain;
         }
     }

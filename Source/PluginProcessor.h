@@ -34,7 +34,7 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    struct FilterState { float low = 0.0f, high = 0.0f; void reset() { low = high = 0.0f; } };
+    struct FilterState { float low = 0.0f, high = 0.0f, verb = 0.0f, verb2 = 0.0f; void reset() { low = high = verb = verb2 = 0.0f; } };
     std::array<FilterState, 2> filters;
     std::vector<float> delayBuffer;
     size_t delayWrite = 0;

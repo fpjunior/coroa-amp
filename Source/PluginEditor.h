@@ -11,9 +11,9 @@ public:
 
 private:
     CoroaAmpProcessor& processor;
-    juce::Slider inputSlider, driveSlider, bassSlider, midSlider, trebleSlider, delaySlider, outputSlider;
-    juce::Label inputLabel, driveLabel, bassLabel, midLabel, trebleLabel, delayLabel, outputLabel;
+    juce::Slider inputSlider, driveSlider, bassSlider, midSlider, trebleSlider, delaySlider, reverbSlider, outputSlider;
+    juce::Label inputLabel, driveLabel, bassLabel, midLabel, trebleLabel, delayLabel, reverbLabel, outputLabel;
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
-    std::unique_ptr<SliderAttachment> inputAtt, driveAtt, bassAtt, midAtt, trebleAtt, delayAtt, outputAtt;
+    std::unique_ptr<SliderAttachment> inputAtt, driveAtt, bassAtt, midAtt, trebleAtt, delayAtt, reverbAtt, outputAtt;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CoroaAmpEditor)
 };

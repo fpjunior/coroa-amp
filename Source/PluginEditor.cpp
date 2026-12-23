@@ -19,6 +19,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     setup (midSlider, midLabel, "MID");
     setup (trebleSlider, trebleLabel, "TREBLE");
     setup (delaySlider, delayLabel, "DELAY");
+    setup (reverbSlider, reverbLabel, "REVERB");
     setup (outputSlider, outputLabel, "OUTPUT");
 
     inputAtt  = std::make_unique<SliderAttachment> (processor.apvts, "inputGain",  inputSlider);
@@ -27,9 +28,10 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     midAtt = std::make_unique<SliderAttachment> (processor.apvts, "mid", midSlider);
     trebleAtt = std::make_unique<SliderAttachment> (processor.apvts, "treble", trebleSlider);
     delayAtt = std::make_unique<SliderAttachment> (processor.apvts, "delayMix", delaySlider);
+    reverbAtt = std::make_unique<SliderAttachment> (processor.apvts, "reverbMix", reverbSlider);
     outputAtt = std::make_unique<SliderAttachment> (processor.apvts, "outputGain", outputSlider);
 
-    setSize (820, 340);
+    setSize (920, 340);
 }
 
 void CoroaAmpEditor::paint (juce::Graphics& g)
@@ -49,7 +51,7 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
 void CoroaAmpEditor::resized()
 {
     auto area = getLocalBounds().withTrimmedTop (90).reduced (30, 10);
-    const int w = area.getWidth() / 7;
+    const int w = area.getWidth() / 8;
     auto place = [&] (juce::Slider& s, juce::Label& l)
     {
         auto col = area.removeFromLeft (w);
@@ -62,5 +64,6 @@ void CoroaAmpEditor::resized()
     place (midSlider, midLabel);
     place (trebleSlider, trebleLabel);
     place (delaySlider, delayLabel);
+    place (reverbSlider, reverbLabel);
     place (outputSlider, outputLabel);
 }

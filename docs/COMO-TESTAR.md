@@ -13,6 +13,6 @@
    ligue a guitarra na interface e toque. O VST3/AU é copiado automaticamente para as pastas do sistema e aparece no Reaper/Logic.
 
 ## Presets para experimentar (valores dos knobs)
-- **Clean de adoração**: Input 0, Drive 5, Bass +2, Mid 0, Treble +3, Delay 25, Output 0
-- **Drive de louvor**: Input +3, Drive 35, Bass +1, Mid +3, Treble +2, Delay 15, Output -2
-- **Lead de solo**: Input +6, Drive 65, Bass 0, Mid +5, Treble +3, Delay 35, Output -4
+- **Clean de adoração**: Input 0, Drive 5, Bass +2, Mid 0, Treble +3, Delay 25, Reverb 35, Output 0
+- **Drive de louvor**: Input +3, Drive 35, Bass +1, Mid +3, Treble +2, Delay 15, Reverb 20, Output -2
+- **Lead de solo**: Input +6, Drive 65, Bass 0, Mid +5, Treble +3, Delay 35, Reverb 25, Output -4
