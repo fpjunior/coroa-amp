@@ -190,9 +190,11 @@ struct CoroaAmpEditor::Impl
     juce::Image back = art (ArtData::fundo_jpg, ArtData::fundo_jpgSize);
 
     // amp: GAIN BASS MID TREBLE PRESENCE MASTER; barra: INPUT GATE; caixa: CAB MIX
-    std::array<juce::Slider, 9> knobs;
-    std::array<juce::Label, 9> labels;
-    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 9> attachments;
+    std::array<juce::Slider, 10> knobs;
+    std::array<juce::Label, 10> labels;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 10> attachments;
+    juce::ComboBox modelBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modelAttachment;
 
     juce::TextButton prev { "<" }, next { ">" }, preset, saveButton { "SALVAR" }, mute { "MUTE" }, power;
     juce::TextButton loadNam { "Carregar captura" }, clearNam { "X" }, loadIr { "Carregar IR" };
@@ -223,9 +225,9 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     impl->lnf.setColour (juce::ComboBox::textColourId, cream);
     impl->lnf.setColour (juce::PopupMenu::backgroundColourId, panelDark);
 
-    const char* names[] = { "GAIN", "BASS", "MID", "TREBLE", "PRESENCE", "MASTER", "INPUT", "GATE", "CAB MIX" };
-    const char* ids[] = { "ampGain", "bass", "mid", "treble", "presence", "outputGain", "inputGain", "gate", "cabMix" };
-    for (size_t i = 0; i < 9; ++i)
+    const char* names[] = { "GAIN", "BASS", "MID", "TREBLE", "PRESENCE", "MASTER", "INPUT", "GATE", "CAB MIX", "CUT" };
+    const char* ids[] = { "ampGain", "bass", "mid", "treble", "presence", "outputGain", "inputGain", "gate", "cabMix", "cut" };
+    for (size_t i = 0; i < 10; ++i)
     {
         auto& s = impl->knobs[i];
         s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
@@ -256,6 +258,10 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     impl->namName.setJustificationType (juce::Justification::centred);
     impl->namName.setFont (juce::FontOptions (12.0f));
     addAndMakeVisible (impl->namName);
+    impl->modelBox.addItemList ({ "Captura", "Top Boost", "Clean Boutique", "Brit Chime" }, 1); // antes do attachment
+    addAndMakeVisible (impl->modelBox);
+    impl->modelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        processor.apvts, "ampModel", impl->modelBox);
     impl->cabBox.onChange = [this] { chooseCab(); };
     addAndMakeVisible (impl->cabBox);
 
@@ -367,6 +373,7 @@ void CoroaAmpEditor::showView (View next)
     for (size_t i = 0; i < 6; ++i) { impl->knobs[i].setVisible (amp); impl->labels[i].setVisible (amp); }
     for (juce::Component* c : { (juce::Component*) &impl->loadNam, (juce::Component*) &impl->clearNam, (juce::Component*) &impl->namName })
         c->setVisible (amp);
+    impl->modelBox.setVisible (amp);
     impl->cabBox.setVisible (view == View::cab);
     impl->knobs[8].setVisible (view == View::cab);
     impl->labels[8].setVisible (view == View::cab);
@@ -404,6 +411,16 @@ void CoroaAmpEditor::refresh()
     const bool wrongRate = rate > 0.0 && processor.getSampleRate() > 0.0 && std::abs (rate - processor.getSampleRate()) > 1.0;
     impl->namName.setText (wrongRate ? "AJUSTE O AUDIO PARA " + juce::String (juce::roundToInt (rate)) + " Hz" : captureName,
                            juce::dontSendNotification);
+
+    const int model = juce::roundToInt (processor.apvts.getRawParameterValue ("ampModel")->load());
+    const bool topBoost = model == 1;
+    if (model != 0)
+    {
+        captureName = impl->modelBox.getItemText (model);
+        impl->namName.setText (captureName + " (captura nao usada)", juce::dontSendNotification);
+    }
+    impl->knobs[9].setVisible (view == View::amp && topBoost);
+    impl->labels[9].setVisible (view == View::amp && topBoost);
 
     const juce::String details[] = {
         tuning ? "mudo" : "desligado",
@@ -609,6 +626,11 @@ void CoroaAmpEditor::resized()
     }
 
     impl->power.setBounds (titleArea.withTrimmedLeft (titleArea.getWidth() - 150).reduced (20, 8));
+
+    impl->modelBox.setBounds (titleArea.withTrimmedLeft (490).withWidth (180).reduced (0, 9));
+    auto cutArea = titleArea.withTrimmedLeft (690).withWidth (100);
+    impl->labels[9].setBounds (cutArea.removeFromLeft (46));
+    impl->knobs[9].setBounds (cutArea.removeFromLeft (44));
 
     const auto amp = fit (mainArea, 1040.0f, 479.0f);
     auto panel = onAmp (amp, 180, 81, 540, 101);

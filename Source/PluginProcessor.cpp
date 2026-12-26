@@ -11,7 +11,7 @@ namespace
 const char* const sceneIds[] = { "inputGain", "drive", "driveTone", "driveLevel", "ampGain", "bass", "mid",
     "treble", "presence", "delayMix", "delayFeedback", "delayTone", "delaySync", "delayDiv", "delayPing",
     "reverbMix", "reverbSize", "reverbTone", "outputGain", "driveOn", "delayOn", "reverbOn", "cabOn", "ampOn", "cabMix",
-    "reverbType", "reverbShimmer",
+    "reverbType", "reverbShimmer", "ampModel", "cut",
     "reverbSwell", "swellTime",
     "compOn", "compSustain", "compAttack", "compLevel", "compBlend" };
 
@@ -83,6 +83,11 @@ void CoroaAmpProcessor::ensureScenes()
                     auto* p = apvts.getParameter (id);
                     scene.setProperty (id, p->convertFrom0to1 (p->getDefaultValue()), nullptr);
                 }
+            if (! scene.hasProperty ("ampModel")) // cenas salvas antes do Top Boost
+            {
+                scene.setProperty ("ampModel", 0.0f, nullptr);
+                scene.setProperty ("cut", 30.0f, nullptr);
+            }
         }
         return;
     }
@@ -372,6 +377,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
     knob ("compAttack", "Comp Attack", 1.0f, 50.0f, 12.0f);
     knob ("compLevel", "Comp Level", -12.0f, 12.0f, 0.0f);
     knob ("compBlend", "Comp Blend", 0.0f, 100.0f, 100.0f);
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "ampModel", 1 }, "Amp Model", juce::StringArray { "Captura", "Top Boost", "Clean Boutique", "Brit Chime" }, 0));
+    knob ("cut", "Cut", 0.0f, 100.0f, 30.0f);
     return { params.begin(), params.end() };
 }
 
@@ -416,6 +424,9 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         f->reset();
 
     nam.prepare (sampleRate, maxBlockSize);
+    topBoost.prepare (sampleRate, maxBlockSize, 1);
+    cleanBoutique.prepare (sampleRate);
+    britChime.prepare (sampleRate, maxBlockSize);
     cab.prepare (monoSpec);
 
     delayLine.setMaximumDelayInSamples ((int) (sampleRate * 2.5));
@@ -581,15 +592,24 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
     oversampling.processSamplesDown (block);
 
     // tone do drive, volume do pedal e GAIN do amp (entrada da captura)
+    const int ampModel = juce::roundToInt (param ("ampModel"));
+    const bool useTopBoost = param ("ampOn") > 0.5f && ampModel == 1;
     *driveTone.coefficients = juce::dsp::IIR::ArrayCoefficients<float>::makeLowPass (
         currentSampleRate * 4.0, (float) (1500.0 * std::pow (10.0, param ("driveTone") / 100.0)));
     levelGain.setTargetValue (juce::Decibels::decibelsToGain (
-        (driveOn ? param ("driveLevel") : 0.0f) + param ("ampGain")));
+        (driveOn ? param ("driveLevel") : 0.0f) + (useTopBoost ? 0.0f : param ("ampGain"))));
     for (int i = 0; i < num; ++i)
         x[i] *= levelGain.getNextValue();
 
-    // ---------- amp: captura NAM ou pre-amp embutido ----------
-    if (param ("ampOn") > 0.5f && ! nam.process (x, num))
+    // ---------- amp: Top Boost, captura NAM ou pre-amp embutido ----------
+    if (useTopBoost) // GAIN (-12..12) vira 0..1; o tone stack fica dentro do amp
+        topBoost.process (block, { 0.0f, (param ("ampGain") + 12.0f) / 24.0f, param ("bass"), param ("mid"),
+                                   param ("treble"), param ("cut") / 100.0f, param ("presence") });
+    else if (param ("ampOn") > 0.5f && ampModel == 2) // linear: os knobs de EQ somam depois
+        cleanBoutique.process (x, num);
+    else if (param ("ampOn") > 0.5f && ampModel == 3) // GAIN muda o nivel de entrada (saturacao)
+        britChime.process (x, num);
+    else if (param ("ampOn") > 0.5f && ! nam.process (x, num))
         for (int i = 0; i < num; ++i)
         {
             const float s = ampTight.processSample (x[i]);
@@ -624,8 +644,8 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
                 x[i] = dry[i] * (1.0f - mix) + x[i] * mix;
     }
 
-    // ---------- EQ ----------
-    for (int i = 0; i < num; ++i)
+    // ---------- EQ (no Top Boost ja foi aplicado no amp) ----------
+    for (int i = 0; ! useTopBoost && i < num; ++i)
         x[i] = presenceF.processSample (trebleF.processSample (midF.processSample (bassF.processSample (x[i]))));
 
     juce::FloatVectorOperations::multiply (x, swellGain.getReadPointer (0), num);
@@ -695,6 +715,8 @@ juce::Result CoroaAmpProcessor::loadCapture (const juce::File& file)
     if (result.wasOk())
     {
         apvts.state.setProperty ("namPath", file.getFullPathName(), nullptr);
+        if (auto* p = apvts.getParameter ("ampModel"))
+            p->setValueNotifyingHost (0.0f); // carregou captura: passa a ouvi-la
         setCabEnabled (! nam.includesCab());
     }
     return result;
