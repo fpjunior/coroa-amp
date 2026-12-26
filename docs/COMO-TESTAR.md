@@ -71,3 +71,10 @@ O **GAIN** do amp agora e separado do drive: ajusta o volume que entra na captur
 - **MUTE** corta a saida. **AFINADOR** (bloco ou cartao) afina com a saida muda.
 - **TAP** marca o tempo do delay.
 - Presets ficam em `~/Library/Application Support/Kralinfo/Coroa Amp/Presets`.
+
+## CAB MIX e latencia (merge main + nam-e-ir, 26/12/2026)
+O knob **CAB MIX** (na tela da caixa, bloco CAB) mistura o som com/sem caixa; 100 = so caixa.
+Uma unica convolucao de caixa fica ativa (IR embutido ou carregado); sem IR, vale a
+caixa embutida por filtros. Para tocar com o minimo de atraso: buffer **64** (ou 32,
+se nao estalar), sample rate **48000 Hz**, **Direct Monitor desligado** na Scarlett
+Solo, fone com fio e apps pesados fechados.

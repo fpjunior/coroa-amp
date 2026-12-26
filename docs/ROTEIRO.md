@@ -27,6 +27,6 @@ Identidade propria verde escuro/dourado; nao copiar arte de plugins comerciais.
 ## Proximas fases da interface
 - Arrastar para reordenar os blocos da cadeia de sinal.
 - Afinador embutido (com mute).
-- IR de caixa (convolucao) como bloco CAB na cadeia.
+- ~~IR de caixa como bloco CAB~~ FEITO (nam-e-ir + merge main 26/12/2026): convolucao latencia zero, IR embutido/carregavel .wav, caixa embutida por filtros, CAB MIX da main. Proximo: IR real capturado/licenciado.
 - Captura neural NAM dos timbres do Fernando como bloco AMP alternativo.
 - Presets salvos pelo usuario e tap tempo do delay.

@@ -167,10 +167,10 @@ struct CoroaAmpEditor::Impl
     juce::Image cabinet = art (ArtData::cab_png, ArtData::cab_pngSize);
     juce::Image back = art (ArtData::fundo_jpg, ArtData::fundo_jpgSize);
 
-    // amp: GAIN BASS MID TREBLE PRESENCE MASTER; barra: INPUT GATE
-    std::array<juce::Slider, 8> knobs;
-    std::array<juce::Label, 8> labels;
-    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 8> attachments;
+    // amp: GAIN BASS MID TREBLE PRESENCE MASTER; barra: INPUT GATE; caixa: CAB MIX
+    std::array<juce::Slider, 9> knobs;
+    std::array<juce::Label, 9> labels;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 9> attachments;
 
     juce::TextButton prev { "<" }, next { ">" }, preset, saveButton { "SALVAR" }, mute { "MUTE" }, power;
     juce::TextButton loadNam { "Carregar captura" }, clearNam { "X" }, loadIr { "Carregar IR" };
@@ -200,9 +200,9 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     impl->lnf.setColour (juce::ComboBox::textColourId, cream);
     impl->lnf.setColour (juce::PopupMenu::backgroundColourId, panelDark);
 
-    const char* names[] = { "GAIN", "BASS", "MID", "TREBLE", "PRESENCE", "MASTER", "INPUT", "GATE" };
-    const char* ids[] = { "ampGain", "bass", "mid", "treble", "presence", "outputGain", "inputGain", "gate" };
-    for (size_t i = 0; i < 8; ++i)
+    const char* names[] = { "GAIN", "BASS", "MID", "TREBLE", "PRESENCE", "MASTER", "INPUT", "GATE", "CAB MIX" };
+    const char* ids[] = { "ampGain", "bass", "mid", "treble", "presence", "outputGain", "inputGain", "gate", "cabMix" };
+    for (size_t i = 0; i < 9; ++i)
     {
         auto& s = impl->knobs[i];
         s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
@@ -317,6 +317,8 @@ void CoroaAmpEditor::showView (View next)
     for (juce::Component* c : { (juce::Component*) &impl->loadNam, (juce::Component*) &impl->clearNam, (juce::Component*) &impl->namName })
         c->setVisible (amp);
     impl->cabBox.setVisible (view == View::cab);
+    impl->knobs[8].setVisible (view == View::cab);
+    impl->labels[8].setVisible (view == View::cab);
     impl->loadIr.setVisible (view == View::cab);
     impl->drivePanel->setVisible (view == View::drive);
     impl->delayPanel->setVisible (view == View::delay);
@@ -583,6 +585,9 @@ void CoroaAmpEditor::resized()
     impl->clearNam.setBounds (files.removeFromRight (34));
     impl->namName.setBounds (files.reduced (8, 0));
     impl->loadIr.setBounds (ir.removeFromLeft (150));
+    auto mixArea = ir.removeFromRight (126).withSizeKeepingCentre (126, 52);
+    impl->labels[8].setBounds (mixArea.removeFromLeft (72));
+    impl->knobs[8].setBounds (mixArea.removeFromLeft (52));
     impl->cabBox.setBounds (ir.withTrimmedLeft (8));
 
     auto row = scenesArea.reduced (60, 5);
