@@ -10,6 +10,8 @@ public:
     ~NamSlot();
 
     juce::Result load (const juce::File& file);
+    juce::Result loadFromMemory (const void* data, int size); // captura embutida
+    bool includesCab() const { return hasCab.load(); }         // captura ja tem caixa
     void clear();
     void prepare (double sampleRate, int maxBlock);
 
@@ -21,6 +23,7 @@ public:
 
 private:
     struct Model;
+    juce::Result install (std::unique_ptr<Model>);
     std::unique_ptr<Model> model;
     std::vector<float> scratch;
     juce::CriticalSection setupLock; // load/prepare/clear entre si
@@ -28,7 +31,7 @@ private:
     double hostRate = 48000.0;
     int hostBlock = 512;
     std::atomic<double> modelRate { -1.0 };
-    std::atomic<bool> loaded { false };
+    std::atomic<bool> loaded { false }, hasCab { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NamSlot)
 };

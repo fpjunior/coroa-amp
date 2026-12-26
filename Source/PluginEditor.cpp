@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "ArtData.h"
 
 namespace
 {
@@ -14,6 +15,7 @@ const juce::Colour ledGreen  { 0xff57e389 };
 // Knob estilo amp: corpo escuro, anel dourado de valor, ponteiro creme.
 struct CoroaLookAndFeel final : juce::LookAndFeel_V4
 {
+    const juce::Image knobImage = juce::ImageCache::getFromMemory (ArtData::knob_png, ArtData::knob_pngSize);
     void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
                            float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
                            juce::Slider&) override
@@ -34,22 +36,13 @@ struct CoroaLookAndFeel final : juce::LookAndFeel_V4
         g.setColour (gold);
         g.strokePath (value, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-        // corpo do knob com gradiente e borda dourada fina
-        auto knob = juce::Rectangle<float> (radius * 1.55f, radius * 1.55f).withCentre (centre);
-        juce::ColourGradient grad (juce::Colour (0xff2c2c2c), knob.getTopLeft(),
-                                   juce::Colour (0xff0a0a0a), knob.getBottomRight(), false);
-        g.setGradientFill (grad);
-        g.fillEllipse (knob);
-        g.setColour (goldDim.withAlpha (0.8f));
-        g.drawEllipse (knob, 1.2f);
-
-        // ponteiro
-        juce::Path pointer;
-        const float inner = radius * 0.28f, outer = radius * 0.68f;
-        pointer.startNewSubPath (centre.x + inner * std::sin (angle), centre.y - inner * std::cos (angle));
-        pointer.lineTo (centre.x + outer * std::sin (angle), centre.y - outer * std::cos (angle));
-        g.setColour (cream);
-        g.strokePath (pointer, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        // knob renderizado, girando (o ponteiro da imagem aponta para cima)
+        const float size = radius * 1.72f;
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImageTransformed (knobImage,
+            juce::AffineTransform::scale (size / (float) knobImage.getWidth())
+                .translated (centre.x - size * 0.5f, centre.y - size * 0.5f)
+                .rotated (angle, centre.x, centre.y));
     }
 };
 
@@ -163,8 +156,11 @@ struct CoroaAmpEditor::Impl
     using Att = juce::AudioProcessorValueTreeState::SliderAttachment;
     std::unique_ptr<Att> inputA, gainA, bassA, midA, trebleA, presenceA, masterA, delayA, reverbA, gateA, timeA;
     juce::TextButton loadNam { "Carregar captura (.nam)" }, loadIr { "Carregar caixa (IR)" };
+    juce::ComboBox cabBox;
+    juce::Image ampImage = juce::ImageCache::getFromMemory (ArtData::amp_png, ArtData::amp_pngSize);
+    juce::Image backImage = juce::ImageCache::getFromMemory (ArtData::fundo_jpg, ArtData::fundo_jpgSize);
     juce::TextButton clearNam { "X" }, clearIr { "X" };
-    juce::Label namName, irName;
+    juce::Label namName;
     std::unique_ptr<juce::FileChooser> chooser;
     ChainBlock inBlock, driveBlock, ampBlock, cabBlock, delayBlock, reverbBlock, outBlock;
     SceneButton sceneButtons[5];
@@ -209,7 +205,11 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
         b->setColour (juce::TextButton::textColourOffId, cream);
         addAndMakeVisible (*b);
     }
-    for (auto* l : { &impl->namName, &impl->irName })
+    impl->cabBox.setColour (juce::ComboBox::backgroundColourId, bgDark);
+    impl->cabBox.setColour (juce::ComboBox::textColourId, cream);
+    impl->cabBox.onChange = [this] { chooseCab(); };
+    addAndMakeVisible (impl->cabBox);
+    for (auto* l : { &impl->namName })
     {
         l->setColour (juce::Label::textColourId, cream);
         l->setColour (juce::Label::backgroundColourId, bgDark.withAlpha (0.88f));
@@ -217,6 +217,9 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
         l->setFont (juce::FontOptions (12.0f));
         addAndMakeVisible (*l);
     }
+    for (auto* l : { &impl->gainL, &impl->bassL, &impl->midL, &impl->trebleL, &impl->presenceL, &impl->masterL })
+        l->setColour (juce::Label::textColourId, juce::Colour (0xff241a08));
+
     impl->loadNam.onClick  = [this] { chooseFile (true); };
     impl->loadIr.onClick   = [this] { chooseFile (false); };
     impl->clearNam.onClick = [this] { processor.clearCapture(); refreshFileLabels(); };
@@ -305,12 +308,41 @@ void CoroaAmpEditor::refreshFileLabels()
         if (! f.existsAsFile()) return "NAO ENCONTRADO: " + f.getFileName();
         return f.getFileNameWithoutExtension();
     };
-    auto name = describe (processor.getCaptureFile(), "Amp embutido");
+    const auto builtIn = CoroaAmpProcessor::embeddedCapture();
+    auto name = describe (processor.getCaptureFile(),
+                          builtIn.isEmpty() ? "Amp embutido" : builtIn.upToLastOccurrenceOf (".", false, false).toRawUTF8());
     const double rate = processor.getCaptureSampleRate();
     if (rate > 0.0 && processor.getSampleRate() > 0.0 && std::abs (rate - processor.getSampleRate()) > 1.0)
         name = "AJUSTE O AUDIO PARA " + juce::String (juce::roundToInt (rate)) + " Hz - " + name;
     impl->namName.setText (name, juce::dontSendNotification);
-    impl->irName.setText (describe (processor.getCabIRFile(), "Caixa embutida"), juce::dontSendNotification);
+
+    // lista de caixas: embutida simples, IRs incluidos e o arquivo do usuario
+    auto& box = impl->cabBox;
+    box.clear (juce::dontSendNotification);
+    box.addItem ("Caixa simples", 1);
+    const auto irs = CoroaAmpProcessor::embeddedIRs();
+    for (int i = 0; i < irs.size(); ++i)
+        box.addItem (irs[i].upToLastOccurrenceOf (".", false, false), i + 2);
+    const auto choice = processor.getCabChoice();
+    int selected = 1;
+    if (choice.startsWith ("embutido:"))
+        selected = juce::jmax (1, irs.indexOf (choice.fromFirstOccurrenceOf (":", false, false)) + 2);
+    else if (choice.isNotEmpty())
+    {
+        selected = 1000;
+        box.addItem (describe (processor.getCabIRFile(), "Caixa simples"), selected);
+    }
+    box.setSelectedId (selected, juce::dontSendNotification);
+}
+
+void CoroaAmpEditor::chooseCab()
+{
+    const int id = impl->cabBox.getSelectedId();
+    const auto irs = CoroaAmpProcessor::embeddedIRs();
+    if (id == 1)
+        processor.clearCabIR();
+    else if (id >= 2 && id - 2 < irs.size())
+        processor.useEmbeddedIR (irs[id - 2]);
 }
 
 void CoroaAmpEditor::applyScene (int index)
@@ -329,8 +361,22 @@ void CoroaAmpEditor::applyScene (int index)
     setParam ("driveOn", 1.0f);
     setParam ("delayOn", 1.0f);
     setParam ("reverbOn", 1.0f);
-    setParam ("cabOn", 1.0f);
+    setParam ("cabOn", processor.captureIncludesCab() ? 0.0f : 1.0f);
     repaint();
+}
+
+// Posicao da imagem do cabecote dentro da area central.
+static juce::Rectangle<float> ampImageBounds (juce::Rectangle<int> ampArea)
+{
+    const auto space = ampArea.reduced (112, 4).toFloat();
+    const float scale = juce::jmin (space.getWidth() / 1040.0f, space.getHeight() / 479.0f);
+    return juce::Rectangle<float> (1040.0f * scale, 479.0f * scale).withCentre (space.getCentre());
+}
+
+static juce::Rectangle<int> onAmp (juce::Rectangle<float> amp, float x, float y, float w, float h)
+{
+    const float s = amp.getWidth() / 1040.0f;
+    return juce::Rectangle<float> (amp.getX() + x * s, amp.getY() + y * s, w * s, h * s).toNearestInt();
 }
 
 void CoroaAmpEditor::resized()
@@ -359,11 +405,9 @@ void CoroaAmpEditor::resized()
         chain.removeFromLeft (34);
     }
 
-    // knobs do painel do amp: GAIN BASS MID TREBLE PRESENCE MASTER
-    auto amp = ampArea.reduced (24, 14);
-    const int ampW = juce::jmin (amp.getWidth() - 220, 780);
-    auto ampBox = amp.withSizeKeepingCentre (ampW, juce::jmin (amp.getHeight(), 372));
-    auto panel = ampBox.withHeight (104).reduced (26, 8);
+    // knobs sobre o painel dourado do cabecote
+    const auto ampBox = ampImageBounds (ampArea);
+    auto panel = onAmp (ampBox, 130, 304, 780, 114);
     juce::Slider* knobs[6] = { &impl->gain, &impl->bass, &impl->mid,
                                &impl->treble, &impl->presence, &impl->master };
     juce::Label* labels[6] = { &impl->gainL, &impl->bassL, &impl->midL,
@@ -373,7 +417,8 @@ void CoroaAmpEditor::resized()
     {
         auto col = panel.removeFromLeft (kw);
         labels[i]->setBounds (col.removeFromTop (16));
-        knobs[i]->setBounds (col.withSizeKeepingCentre (juce::jmin (col.getWidth(), 76), 70));
+        const int k = juce::jmin (col.getWidth(), col.getHeight(), 76);
+        knobs[i]->setBounds (col.withSizeKeepingCentre (k, k));
     }
 
     // DELAY/REVERB: knobs pequenos nas laterais do amp
@@ -391,19 +436,18 @@ void CoroaAmpEditor::resized()
     impl->reverb.setBounds (sideR.withSizeKeepingCentre (76, 76));
 
     // arquivos de captura e IR, sobre a grade do falante
-    auto grille = ampBox.withTrimmedTop (118).reduced (18, 14);
-    auto files = grille.withTrimmedTop (44).withSizeKeepingCentre (juce::jmin (440, grille.getWidth() - 20), 68)
-                     .withBottomY (grille.getBottom() - 10);
-    auto row = [&files] (juce::TextButton& load, juce::Label& label, juce::TextButton& clear)
-    {
-        auto r = files.removeFromTop (30);
-        load.setBounds (r.removeFromLeft (170));
-        clear.setBounds (r.removeFromRight (30));
-        label.setBounds (r.reduced (6, 0));
-        files.removeFromTop (6);
-    };
-    row (impl->loadNam, impl->namName, impl->clearNam);
-    row (impl->loadIr, impl->irName, impl->clearIr);
+    const auto grille = onAmp (ampBox, 60, 80, 920, 200);
+    auto files = grille.withSizeKeepingCentre (juce::jmin (440, grille.getWidth()), 68)
+                     .withBottomY (grille.getBottom());
+    auto top = files.removeFromTop (30);
+    impl->loadNam.setBounds (top.removeFromLeft (170));
+    impl->clearNam.setBounds (top.removeFromRight (30));
+    impl->namName.setBounds (top.reduced (6, 0));
+    files.removeFromTop (6);
+    auto bottom = files.removeFromTop (30);
+    impl->loadIr.setBounds (bottom.removeFromLeft (170));
+    impl->clearIr.setBounds (bottom.removeFromRight (30));
+    impl->cabBox.setBounds (bottom.reduced (6, 0));
 
     // cenas A-E
     auto scenesRow = scenesArea.reduced (28, 12);
@@ -424,6 +468,7 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
         impl->sceneButtons[i].active = (i == currentScene);
 
     g.fillAll (bgDark);
+    g.drawImage (impl->backImage, getLocalBounds().toFloat(), juce::RectanglePlacement::fillDestination);
 
     // ---------- topo ----------
     g.setColour (panelDark);
@@ -497,70 +542,17 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     }
 
     // ---------- amplificador ----------
-    auto amp = ampArea.reduced (24, 14);
-    const int ampW = juce::jmin (amp.getWidth() - 220, 780);
-    auto ampBox = amp.withSizeKeepingCentre (ampW, juce::jmin (amp.getHeight(), 372)).toFloat();
-
-    // caixa de madeira/couro com cantos e filete dourado
-    g.setColour (juce::Colours::black.withAlpha (0.5f));
-    g.fillRoundedRectangle (ampBox.translated (0.0f, 6.0f), 14.0f);
-    juce::ColourGradient cabGrad (leather.brighter (0.35f), ampBox.getTopLeft(),
-                                  leather.darker (0.4f), ampBox.getBottomRight(), false);
-    g.setGradientFill (cabGrad);
-    g.fillRoundedRectangle (ampBox, 14.0f);
-    g.setColour (goldDim);
-    g.drawRoundedRectangle (ampBox.reduced (5.0f), 11.0f, 1.6f);
-
-    // alca no topo
-    auto handle = juce::Rectangle<float> (150.0f, 16.0f)
-                      .withCentre ({ ampBox.getCentreX(), ampBox.getY() + 2.0f });
-    g.setColour (juce::Colour (0xff241708));
-    g.fillRoundedRectangle (handle, 8.0f);
-    g.setColour (goldDim.withAlpha (0.7f));
-    g.drawRoundedRectangle (handle, 8.0f, 1.2f);
-
-    // painel dos knobs
-    auto panel = ampBox.withHeight (104.0f).reduced (14.0f, 10.0f);
-    g.setColour (juce::Colour (0xff101010));
-    g.fillRoundedRectangle (panel, 8.0f);
-    g.setColour (goldDim.withAlpha (0.55f));
-    g.drawRoundedRectangle (panel, 8.0f, 1.0f);
-
-    // grade do falante: tecido verde com padrao proprio (losangos dourados)
-    auto grille = ampBox.withTrimmedTop (118.0f).reduced (18.0f, 14.0f);
-    g.setColour (juce::Colour (0xff17301f));
-    g.fillRoundedRectangle (grille, 8.0f);
-    {
-        juce::Graphics::ScopedSaveState save (g);
-        juce::Path clip;
-        clip.addRoundedRectangle (grille, 8.0f);
-        g.reduceClipRegion (clip);
-        const float step = 26.0f;
-        g.setColour (gold.withAlpha (0.16f));
-        for (float x = grille.getX() - grille.getHeight(); x < grille.getRight(); x += step)
-        {
-            g.drawLine (x, grille.getBottom(), x + grille.getHeight(), grille.getY(), 1.4f);
-            g.drawLine (x, grille.getY(), x + grille.getHeight(), grille.getBottom(), 1.4f);
-        }
-        // falante atras do tecido
-        auto speaker = juce::Rectangle<float> (grille.getHeight() * 0.92f, grille.getHeight() * 0.92f)
-                           .withCentre (grille.getCentre());
-        g.setColour (juce::Colours::black.withAlpha (0.35f));
-        g.fillEllipse (speaker);
-        g.drawEllipse (speaker.reduced (speaker.getWidth() * 0.18f), 2.0f);
-        g.fillEllipse (speaker.withSizeKeepingCentre (speaker.getWidth() * 0.22f, speaker.getHeight() * 0.22f));
-    }
-    g.setColour (goldDim.withAlpha (0.7f));
-    g.drawRoundedRectangle (grille, 8.0f, 1.2f);
+    const auto ampBox = ampImageBounds (ampArea);
+    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+    g.drawImage (impl->ampImage, ampBox);
 
     // placa da marca na grade
-    auto plate = juce::Rectangle<float> (170.0f, 26.0f)
-                     .withCentre ({ grille.getCentreX(), grille.getY() + 24.0f });
-    g.setColour (bgDark.withAlpha (0.88f));
-    g.fillRoundedRectangle (plate, 13.0f);
+    const auto plate = onAmp (ampBox, 390, 76, 260, 52).toFloat();
+    g.setColour (bgDark.withAlpha (0.92f));
+    g.fillRoundedRectangle (plate, plate.getHeight() * 0.5f);
     g.setColour (gold);
-    g.drawRoundedRectangle (plate, 13.0f, 1.2f);
-    g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+    g.drawRoundedRectangle (plate, plate.getHeight() * 0.5f, 1.4f);
+    g.setFont (juce::FontOptions (plate.getHeight() * 0.55f, juce::Font::bold));
     g.drawText ("COROA AMP", plate, juce::Justification::centred, false);
 
     // ---------- cenas ----------

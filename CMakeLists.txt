@@ -59,6 +59,27 @@ target_link_libraries(CoroaAmp PRIVATE
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags)
 
+# Imagens da interface
+juce_add_binary_data(CoroaArt NAMESPACE ArtData HEADER_NAME ArtData.h SOURCES
+    assets/img/amp.png
+    assets/img/knob.png
+    assets/img/fundo.jpg)
+set_target_properties(CoroaArt PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(CoroaAmp PRIVATE CoroaArt)
+
+# Capturas (.nam) e IRs (.wav) em assets/local sao embutidos no plugin.
+# A pasta esta no .gitignore: arquivos de terceiros nao vao para o repositorio.
+file(GLOB COROA_LOCAL_FILES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/local/*.nam"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/local/*.wav")
+if(COROA_LOCAL_FILES)
+    juce_add_binary_data(CoroaLocal NAMESPACE LocalData HEADER_NAME LocalData.h
+        SOURCES ${COROA_LOCAL_FILES})
+    set_target_properties(CoroaLocal PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_link_libraries(CoroaAmp PRIVATE CoroaLocal)
+    target_compile_definitions(CoroaAmp PUBLIC COROA_HAS_LOCAL=1)
+endif()
+
 target_compile_definitions(CoroaAmp PUBLIC COROA_WITH_NAM=$<BOOL:${COROA_WITH_NAM}>)
 
 # NeuralAmpModelerCore (MIT) + Eigen. Commit fixo, baixado na primeira compilacao.
@@ -83,4 +104,14 @@ if(COROA_WITH_NAM)
     # WHOLE_ARCHIVE: as arquiteturas do NAM se registram sozinhas e o linker
     # descartaria esses registros sem isso.
     target_link_libraries(CoroaAmp PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,nam_core>")
+endif()
+
+# Teste rapido: abre uma captura (.nam) e processa audio.
+if(COROA_WITH_NAM)
+    juce_add_console_app(CoroaNamTest)
+    target_sources(CoroaNamTest PRIVATE tests/NamTest.cpp Source/NamSlot.cpp)
+    target_compile_definitions(CoroaNamTest PRIVATE COROA_WITH_NAM=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(CoroaNamTest PRIVATE juce::juce_audio_processors
+        "$<LINK_LIBRARY:WHOLE_ARCHIVE,nam_core>")
+    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/nam_dir.txt" CONTENT "${nam_SOURCE_DIR}")
 endif()

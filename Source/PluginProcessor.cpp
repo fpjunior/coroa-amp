@@ -1,6 +1,32 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include <juce_audio_formats/juce_audio_formats.h>
+#if COROA_HAS_LOCAL
+ #include "LocalData.h"
+#endif
+
+namespace
+{
+struct Embedded { juce::String name; const char* data = nullptr; int size = 0; };
+
+juce::Array<Embedded> embeddedFiles (const juce::String& extension)
+{
+    juce::Array<Embedded> found;
+   #if COROA_HAS_LOCAL
+    for (int i = 0; i < LocalData::namedResourceListSize; ++i)
+    {
+        Embedded e;
+        e.name = juce::String::fromUTF8 (LocalData::originalFilenames[i]);
+        e.data = LocalData::getNamedResource (LocalData::namedResourceList[i], e.size);
+        if (e.name.endsWithIgnoreCase (extension))
+            found.add (e);
+    }
+   #else
+    juce::ignoreUnused (extension);
+   #endif
+    return found;
+}
+}
 
 CoroaAmpProcessor::CoroaAmpProcessor()
     : AudioProcessor (BusesProperties()
@@ -8,6 +34,56 @@ CoroaAmpProcessor::CoroaAmpProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "PARAMS", createLayout())
 {
+    // Ja abre com a captura embutida, se houver
+    if (loadDefaultCapture().wasOk())
+        setCabEnabled (! nam.includesCab());
+}
+
+juce::StringArray CoroaAmpProcessor::embeddedIRs()
+{
+    juce::StringArray names;
+    for (const auto& e : embeddedFiles (".wav"))
+        names.add (e.name);
+    names.sort (true);
+    return names;
+}
+
+juce::String CoroaAmpProcessor::embeddedCapture()
+{
+    const auto files = embeddedFiles (".nam");
+    return files.isEmpty() ? juce::String() : files.getReference (0).name;
+}
+
+juce::Result CoroaAmpProcessor::loadDefaultCapture()
+{
+    const auto files = embeddedFiles (".nam");
+    if (files.isEmpty())
+    {
+        nam.clear();
+        return juce::Result::fail ("Sem captura embutida.");
+    }
+    return nam.loadFromMemory (files.getReference (0).data, files.getReference (0).size);
+}
+
+void CoroaAmpProcessor::setCabEnabled (bool on)
+{
+    if (auto* p = apvts.getParameter ("cabOn"))
+        p->setValueNotifyingHost (on ? 1.0f : 0.0f);
+}
+
+juce::Result CoroaAmpProcessor::useEmbeddedIR (const juce::String& name)
+{
+    for (const auto& e : embeddedFiles (".wav"))
+        if (e.name == name)
+        {
+            cab.loadImpulseResponse (e.data, (size_t) e.size, juce::dsp::Convolution::Stereo::no,
+                                     juce::dsp::Convolution::Trim::yes, 0,
+                                     juce::dsp::Convolution::Normalise::yes);
+            userIR = true;
+            apvts.state.setProperty ("irPath", "embutido:" + name, nullptr);
+            return juce::Result::ok();
+        }
+    return juce::Result::fail ("IR embutido nao encontrado: " + name);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLayout()
@@ -289,7 +365,10 @@ juce::Result CoroaAmpProcessor::loadCapture (const juce::File& file)
 {
     auto result = nam.load (file);
     if (result.wasOk())
+    {
         apvts.state.setProperty ("namPath", file.getFullPathName(), nullptr);
+        setCabEnabled (! nam.includesCab());
+    }
     return result;
 }
 
@@ -313,8 +392,8 @@ juce::Result CoroaAmpProcessor::loadCabIR (const juce::File& file)
 
 void CoroaAmpProcessor::clearCapture()
 {
-    nam.clear();
     apvts.state.removeProperty ("namPath", nullptr);
+    setCabEnabled (loadDefaultCapture().failed() || ! nam.includesCab());
 }
 
 void CoroaAmpProcessor::clearCabIR()
@@ -332,7 +411,7 @@ juce::File CoroaAmpProcessor::getCaptureFile() const
 juce::File CoroaAmpProcessor::getCabIRFile() const
 {
     const auto path = apvts.state.getProperty ("irPath").toString();
-    return path.isEmpty() ? juce::File() : juce::File (path);
+    return path.isEmpty() || path.startsWith ("embutido:") ? juce::File() : juce::File (path);
 }
 
 juce::AudioProcessorEditor* CoroaAmpProcessor::createEditor()
@@ -358,8 +437,14 @@ void CoroaAmpProcessor::setStateInformation (const void* data, int sizeInBytes)
             const auto capture = getCaptureFile();
             const auto ir = getCabIRFile();
             if (capture == juce::File() || nam.load (capture).failed())
-                nam.clear();
-            if (ir == juce::File() || loadCabIR (ir).failed())
+                loadDefaultCapture();
+            const auto choice = getCabChoice();
+            if (choice.startsWith ("embutido:"))
+            {
+                if (useEmbeddedIR (choice.fromFirstOccurrenceOf (":", false, false)).failed())
+                    userIR = false;
+            }
+            else if (ir == juce::File() || loadCabIR (ir).failed())
                 userIR = false;
         }
 }

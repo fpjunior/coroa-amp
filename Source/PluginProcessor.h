@@ -44,12 +44,21 @@ public:
     juce::File getCaptureFile() const;
     juce::File getCabIRFile() const;
     double getCaptureSampleRate() const { return nam.getModelSampleRate(); }
+    bool captureIncludesCab() const { return nam.includesCab(); }
+
+    // Arquivos embutidos na compilacao (pasta assets/local)
+    static juce::StringArray embeddedIRs();
+    static juce::String embeddedCapture(); // vazio se nao houver
+    juce::Result useEmbeddedIR (const juce::String& name);
+    juce::String getCabChoice() const { return apvts.state.getProperty ("irPath").toString(); }
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     float param (const char* id) const { return apvts.getRawParameterValue (id)->load(); }
     void processChunk (juce::AudioBuffer<float>&, int start, int num);
     void updateTone();
+    juce::Result loadDefaultCapture();
+    void setCabEnabled (bool);
 
     NamSlot nam;
     juce::dsp::Convolution cab;

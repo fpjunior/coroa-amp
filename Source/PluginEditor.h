@@ -31,6 +31,7 @@ private:
     void applyScene (int index);
     void chooseFile (bool capture);
     void refreshFileLabels();
+    void chooseCab();
     void setParam (const char* id, float value);
     bool getBoolParam (const char* id) const;
     void toggleBoolParam (const char* id);

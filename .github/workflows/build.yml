@@ -7,6 +7,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: cmake -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release -j 4
+      - name: Testar carregamento de captura NAM
+        run: |
+          APP=$(find build/CoroaNamTest_artefacts -type f -name CoroaNamTest | head -1)
+          "$APP" "$(cat build/nam_dir.txt)/example_models/A2.nam"
       - run: cd build/CoroaAmp_artefacts/Release && zip -qry ../../../CoroaAmp-mac.zip .
       - uses: actions/upload-artifact@v4
         with:

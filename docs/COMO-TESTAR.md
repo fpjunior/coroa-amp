@@ -55,3 +55,9 @@ que a gente resolve junto.
 - O projeto guarda o caminho dos arquivos: se mover o arquivo, carregue de novo.
 - Para vender o produto, so inclua capturas e IRs seus ou com autorizacao por escrito.
 - A primeira compilacao baixa tambem o NeuralAmpModelerCore e o Eigen. Precisa de CMake 3.24+.
+
+## Captura e IRs ja embutidos
+Coloque os arquivos `.nam` e `.wav` em `assets/local/` antes de compilar. Eles entram no
+plugin e carregam sozinhos. A pasta nao vai para o GitHub (cada computador precisa da sua copia).
+Com mais de um `.nam`, o primeiro e usado. Os IRs aparecem na lista de caixas.
+Captura com caixa incluida (amp + cab) ja abre com o bloco CAB desligado.
