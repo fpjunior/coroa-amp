@@ -1,0 +1,14 @@
+name: Compilar (macOS)
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release -j 4
+      - run: cd build/CoroaAmp_artefacts/Release && zip -qry ../../../CoroaAmp-mac.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CoroaAmp-mac
+          path: CoroaAmp-mac.zip

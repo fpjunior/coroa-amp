@@ -1,5 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
+#include "NamSlot.h"
 
 class CoroaAmpProcessor final : public juce::AudioProcessor
 {
@@ -19,7 +21,7 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    double getTailLengthSeconds() const override { return 6.0; }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -34,12 +36,39 @@ public:
     std::atomic<float> inputLevel { 0.0f };  // pico de entrada p/ medidor
     std::atomic<float> outputLevel { 0.0f }; // pico de saida p/ medidor
 
+    // Arquivos do usuario (chamar fora da thread de audio)
+    juce::Result loadCapture (const juce::File&);
+    juce::Result loadCabIR (const juce::File&);
+    void clearCapture();
+    void clearCabIR();
+    juce::File getCaptureFile() const;
+    juce::File getCabIRFile() const;
+    double getCaptureSampleRate() const { return nam.getModelSampleRate(); }
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    struct FilterState { float low = 0.0f, high = 0.0f, pres = 0.0f, verb = 0.0f, verb2 = 0.0f; void reset() { low = high = pres = verb = verb2 = 0.0f; } };
-    std::array<FilterState, 2> filters;
-    std::array<std::vector<float>, 2> delayBuffers; // um por canal, sem misturar L/R
-    std::array<size_t, 2> delayWrite { 0, 0 };
-    double currentSampleRate = 44100.0;
+    float param (const char* id) const { return apvts.getRawParameterValue (id)->load(); }
+    void processChunk (juce::AudioBuffer<float>&, int start, int num);
+    void updateTone();
+
+    NamSlot nam;
+    juce::dsp::Convolution cab;
+    std::atomic<bool> userIR { false };
+
+    juce::dsp::Oversampling<float> oversampling { 1, 2, // mono, 4x
+        juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true };
+    juce::dsp::IIR::Filter<float> drivePre, driveTone, ampTight, ampTone, dcBlock;
+    juce::dsp::IIR::Filter<float> cabHP, cabBody, cabBite, cabLP1, cabLP2; // caixa embutida
+    juce::dsp::IIR::Filter<float> bassF, midF, trebleF, presenceF;
+    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayLine;
+    juce::dsp::Reverb reverb;
+    juce::dsp::Limiter<float> limiter;
+
+    juce::SmoothedValue<float> inGain, outGain, driveAmount, delayMixS, delaySamples;
+    float gateEnv = 0.0f, gateGain = 1.0f, delayDamp = 0.0f;
+    int activeInput = 0;
+    juce::AudioBuffer<float> mono;
+    double currentSampleRate = 48000.0;
+    int maxBlockSize = 512;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CoroaAmpProcessor)
 };

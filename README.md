@@ -4,11 +4,11 @@ Plugin de guitarra do **Júnior Coroa** — timbres e presets pensados para cult
 Feito por guitarrista de igreja, para guitarrista de igreja.
 
 ## Estado
-Protótipo inicial (23/12/2026): plugin VST3/AU/Standalone em JUCE (C++) com ganho de entrada/saída.
+Protótipo inicial (23/12/2026): plugin VST3/AU/Standalone em JUCE (C++) com gate, drive, capturas NAM, IR de caixa, EQ, delay e reverb.
 Próximos passos no `docs/ROTEIRO.md`.
 
 ## Como compilar (Mac)
-Pré-requisitos: Xcode (ou Command Line Tools) e CMake 3.22+.
+Pré-requisitos: Xcode (ou Command Line Tools) e CMake 3.24+.
 Passo a passo completo, incluindo ligar a guitarra, em `docs/COMO-TESTAR.md`.
 
 ```bash

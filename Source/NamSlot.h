@@ -1,0 +1,34 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+
+// Guarda uma captura NAM (.nam) e troca de captura sem travar o audio.
+// load/clear/prepare: chamar fora da thread de audio. process: thread de audio.
+class NamSlot
+{
+public:
+    NamSlot();
+    ~NamSlot();
+
+    juce::Result load (const juce::File& file);
+    void clear();
+    void prepare (double sampleRate, int maxBlock);
+
+    // Processa mono no proprio buffer. Retorna false se nao ha captura ativa.
+    bool process (float* data, int numSamples);
+
+    double getModelSampleRate() const { return modelRate.load(); } // -1 = desconhecida
+    bool isLoaded() const { return loaded.load(); }
+
+private:
+    struct Model;
+    std::unique_ptr<Model> model;
+    std::vector<float> scratch;
+    juce::CriticalSection setupLock; // load/prepare/clear entre si
+    juce::SpinLock swapLock;         // troca do ponteiro x audio
+    double hostRate = 48000.0;
+    int hostBlock = 512;
+    std::atomic<double> modelRate { -1.0 };
+    std::atomic<bool> loaded { false };
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NamSlot)
+};

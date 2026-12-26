@@ -1,8 +1,11 @@
-cmake_minimum_required(VERSION 3.22)
+cmake_minimum_required(VERSION 3.24)
 project(CoroaAmp VERSION 0.1.0)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "macOS minimo")
+
+option(COROA_WITH_NAM "Suporte a capturas Neural Amp Modeler" ON)
 
 # JUCE 8.0.6 (versao fixa, a que este codigo espera).
 # Se voce ja tiver o JUCE clonado, aponte com -DJUCE_DIR=~/JUCE;
@@ -40,6 +43,7 @@ juce_add_plugin(CoroaAmp
     PRODUCT_NAME "Coroa Amp")
 
 target_sources(CoroaAmp PRIVATE
+    Source/NamSlot.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
 
@@ -54,3 +58,29 @@ target_link_libraries(CoroaAmp PRIVATE
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags)
+
+target_compile_definitions(CoroaAmp PUBLIC COROA_WITH_NAM=$<BOOL:${COROA_WITH_NAM}>)
+
+# NeuralAmpModelerCore (MIT) + Eigen. Commit fixo, baixado na primeira compilacao.
+if(COROA_WITH_NAM)
+    include(FetchContent)
+    FetchContent_Declare(nam
+        GIT_REPOSITORY https://github.com/sdatkinson/NeuralAmpModelerCore.git
+        GIT_TAG 98e6836298529c130241c3a54fc990a2c841f3ec
+        GIT_SUBMODULES Dependencies/eigen
+        SOURCE_SUBDIR nao_usar_cmake_do_nam) # so queremos os fontes
+    FetchContent_MakeAvailable(nam)
+
+    file(GLOB_RECURSE NAM_SOURCES "${nam_SOURCE_DIR}/NAM/*.cpp")
+    add_library(nam_core STATIC ${NAM_SOURCES})
+    target_include_directories(nam_core SYSTEM PUBLIC
+        "${nam_SOURCE_DIR}"
+        "${nam_SOURCE_DIR}/Dependencies/eigen"
+        "${nam_SOURCE_DIR}/Dependencies/nlohmann")
+    target_compile_definitions(nam_core PUBLIC NAM_SAMPLE_FLOAT NAM_ENABLE_A2_FAST)
+    set_target_properties(nam_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+    # WHOLE_ARCHIVE: as arquiteturas do NAM se registram sozinhas e o linker
+    # descartaria esses registros sem isso.
+    target_link_libraries(CoroaAmp PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,nam_core>")
+endif()

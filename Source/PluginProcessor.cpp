@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include <juce_audio_formats/juce_audio_formats.h>
 
 CoroaAmpProcessor::CoroaAmpProcessor()
     : AudioProcessor (BusesProperties()
@@ -45,16 +46,86 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
         juce::ParameterID { "delayOn", 1 }, "Delay On", true));
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "reverbOn", 1 }, "Reverb On", true));
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "cabOn", 1 }, "Cab On", true));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "gate", 1 }, "Gate",
+        juce::NormalisableRange<float> (-90.0f, -30.0f, 0.5f), -65.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "delayTime", 1 }, "Delay Time",
+        juce::NormalisableRange<float> (60.0f, 1200.0f, 1.0f), 375.0f));
     return { params.begin(), params.end() };
 }
 
-void CoroaAmpProcessor::prepareToPlay (double sampleRate, int)
+void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    using Coefs = juce::dsp::IIR::Coefficients<float>;
     currentSampleRate = sampleRate;
-    for (auto& buffer : delayBuffers)
-        buffer.assign ((size_t) (sampleRate * 2.0), 0.0f); // 2 s por canal
-    delayWrite = { 0, 0 };
-    for (auto& f : filters) f.reset();
+    maxBlockSize = juce::jmax (16, samplesPerBlock);
+    mono.setSize (1, maxBlockSize);
+
+    const juce::dsp::ProcessSpec monoSpec { sampleRate, (juce::uint32) maxBlockSize, 1 };
+    const juce::dsp::ProcessSpec stereoSpec { sampleRate, (juce::uint32) maxBlockSize, 2 };
+
+    oversampling.initProcessing ((size_t) maxBlockSize);
+    oversampling.reset();
+    setLatencySamples (juce::roundToInt (oversampling.getLatencyInSamples()));
+
+    // Todos os filtros recebem coeficientes antes do reset (define a ordem do estado)
+    drivePre.coefficients  = Coefs::makeFirstOrderHighPass (sampleRate * 4.0, 140.0f);
+    driveTone.coefficients = Coefs::makeLowPass (sampleRate * 4.0, 5500.0f);
+    ampTight.coefficients  = Coefs::makeHighPass (sampleRate, 80.0f);
+    ampTone.coefficients   = Coefs::makeLowPass (sampleRate, 7000.0f);
+    dcBlock.coefficients   = Coefs::makeHighPass (sampleRate, 20.0f);
+    cabHP.coefficients     = Coefs::makeHighPass (sampleRate, 85.0f);
+    cabBody.coefficients   = Coefs::makePeakFilter (sampleRate, 450.0f, 0.8f, 0.7f);
+    cabBite.coefficients   = Coefs::makePeakFilter (sampleRate, 2400.0f, 1.0f, 1.5f);
+    cabLP1.coefficients    = Coefs::makeLowPass (sampleRate, 4800.0f, 0.54f);
+    cabLP2.coefficients    = Coefs::makeLowPass (sampleRate, 4800.0f, 1.31f);
+    bassF.coefficients     = Coefs::makeLowShelf (sampleRate, 120.0f, 0.707f, 1.0f);
+    midF.coefficients      = Coefs::makePeakFilter (sampleRate, 750.0f, 0.7f, 1.0f);
+    trebleF.coefficients   = Coefs::makeHighShelf (sampleRate, 2500.0f, 0.707f, 1.0f);
+    presenceF.coefficients = Coefs::makeHighShelf (sampleRate, 4500.0f, 0.707f, 1.0f);
+    updateTone();
+
+    for (auto* f : { &drivePre, &driveTone, &ampTight, &ampTone, &dcBlock, &cabHP, &cabBody,
+                     &cabBite, &cabLP1, &cabLP2, &bassF, &midF, &trebleF, &presenceF })
+        f->reset();
+
+    nam.prepare (sampleRate, maxBlockSize);
+    cab.prepare (monoSpec);
+
+    delayLine.setMaximumDelayInSamples ((int) (sampleRate * 1.3));
+    delayLine.prepare (monoSpec);
+    delayLine.reset();
+    reverb.prepare (stereoSpec);
+    reverb.reset();
+    limiter.prepare (stereoSpec);
+    limiter.setThreshold (-1.0f);
+    limiter.setRelease (80.0f);
+
+    for (auto* v : { &inGain, &outGain, &driveAmount, &delayMixS })
+        v->reset (sampleRate, 0.03);
+    delaySamples.reset (sampleRate, 0.25);
+    inGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("inputGain")));
+    outGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("outputGain")));
+    driveAmount.setCurrentAndTargetValue (param ("drive") / 100.0f);
+    delayMixS.setCurrentAndTargetValue (0.0f);
+    delaySamples.setCurrentAndTargetValue ((float) (param ("delayTime") * 0.001 * sampleRate));
+    gateEnv = delayDamp = 0.0f;
+    gateGain = 1.0f;
+}
+
+// ArrayCoefficients atualiza os filtros sem alocar memoria na thread de audio.
+void CoroaAmpProcessor::updateTone()
+{
+    using A = juce::dsp::IIR::ArrayCoefficients<float>;
+    const auto sr = currentSampleRate;
+    auto db = [this] (const char* id) { return juce::Decibels::decibelsToGain (param (id)); };
+    *bassF.coefficients     = A::makeLowShelf (sr, 120.0f, 0.707f, db ("bass"));
+    *midF.coefficients      = A::makePeakFilter (sr, 750.0f, 0.7f, db ("mid"));
+    *trebleF.coefficients   = A::makeHighShelf (sr, 2500.0f, 0.707f, db ("treble"));
+    *presenceF.coefficients = A::makeHighShelf (sr, 4500.0f, 0.707f, db ("presence"));
 }
 
 bool CoroaAmpProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -68,104 +139,200 @@ bool CoroaAmpProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
 void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
+    const int total = buffer.getNumSamples();
+    if (total == 0 || buffer.getNumChannels() == 0)
+        return;
 
-    // Guitarra entra mono num canal so (ex.: entrada 2 da Scarlett Solo).
-    // Se um lado esta mudo e o outro tem sinal, duplica o lado com sinal.
+    // Guitarra e mono: usa o canal que tem sinal (ex.: entrada 2 da Scarlett Solo).
+    const int inputs = juce::jmin (2, getTotalNumInputChannels(), buffer.getNumChannels());
+    if (inputs > 1)
+    {
+        const float p0 = buffer.getMagnitude (0, 0, total);
+        const float p1 = buffer.getMagnitude (1, 0, total);
+        if (p1 > 0.003f && p1 > p0 * 4.0f)      activeInput = 1;
+        else if (p0 > 0.003f && p0 > p1 * 4.0f) activeInput = 0;
+    }
+    else
+        activeInput = 0;
+
+    inputLevel.store (buffer.getMagnitude (activeInput, 0, total));
+    updateTone();
+
+    // Alguns hosts mandam blocos maiores que o prometido: processa em fatias.
+    for (int start = 0; start < total; start += maxBlockSize)
+        processChunk (buffer, start, juce::jmin (maxBlockSize, total - start));
+
+    float peak = buffer.getMagnitude (0, 0, total);
     if (buffer.getNumChannels() > 1)
+        peak = juce::jmax (peak, buffer.getMagnitude (1, 0, total));
+    outputLevel.store (peak);
+}
+
+// Cadeia: gate -> drive -> amp (NAM) -> caixa (IR) -> EQ -> delay -> reverb -> limiter
+void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, int num)
+{
+    auto* x = mono.getWritePointer (0);
+    juce::FloatVectorOperations::copy (x, buffer.getReadPointer (activeInput, start), num);
+
+    const bool driveOn = param ("driveOn") > 0.5f;
+    inGain.setTargetValue (juce::Decibels::decibelsToGain (param ("inputGain")));
+    driveAmount.setTargetValue (driveOn ? param ("drive") / 100.0f : 0.0f);
+
+    // ---------- noise gate (detecta a guitarra limpa) ----------
+    const float threshold = juce::Decibels::decibelsToGain (param ("gate"));
+    const float envFall = (float) std::exp (-1.0 / (0.050 * currentSampleRate));
+    const float open    = (float) (1.0 - std::exp (-1.0 / (0.001 * currentSampleRate)));
+    const float close   = (float) (1.0 - std::exp (-1.0 / (0.120 * currentSampleRate)));
+    for (int i = 0; i < num; ++i)
     {
-        float peak[2] = { 0.0f, 0.0f };
-        for (int ch = 0; ch < 2; ++ch)
+        gateEnv = juce::jmax (std::abs (x[i]), gateEnv * envFall);
+        const float target = gateEnv > threshold ? 1.0f : 0.0f;
+        gateGain += (target - gateGain) * (target > gateGain ? open : close);
+        x[i] *= gateGain * inGain.getNextValue();
+    }
+
+    // ---------- drive com oversampling 4x ----------
+    float* channels[] = { x };
+    juce::dsp::AudioBlock<float> block (channels, 1, (size_t) num);
+    auto up = oversampling.processSamplesUp (block);
+    auto* u = up.getChannelPointer (0);
+    float amount = driveAmount.getCurrentValue();
+    for (size_t i = 0; i < up.getNumSamples(); ++i)
+    {
+        if (i % 4 == 0)
+            amount = driveAmount.getNextValue();
+        const float clean = u[i];
+        const float tight = drivePre.processSample (clean);
+        const float pre = 1.0f + amount * 40.0f;
+        // leve assimetria = harmonicos pares; volume compensado
+        float shaped = (std::tanh (tight * pre + 0.15f) - std::tanh (0.15f)) / std::sqrt (1.0f + amount * 6.0f);
+        shaped = driveTone.processSample (shaped);
+        const float blend = juce::jmin (1.0f, amount * 6.0f); // drive 0 = limpo
+        u[i] = clean + (shaped - clean) * blend;
+    }
+    oversampling.processSamplesDown (block);
+
+    // ---------- amp: captura NAM ou pre-amp embutido ----------
+    if (! nam.process (x, num))
+        for (int i = 0; i < num; ++i)
         {
-            const auto* d = buffer.getReadPointer (ch);
-            for (int i = 0; i < buffer.getNumSamples(); ++i)
-                peak[ch] = juce::jmax (peak[ch], std::abs (d[i]));
+            const float s = ampTight.processSample (x[i]);
+            x[i] = ampTone.processSample (std::tanh (s * 1.6f) * 0.7f);
         }
-        inputLevel.store (juce::jmax (peak[0], peak[1]));
-        if (peak[0] > 0.0001f && peak[1] <= peak[0] * 0.01f)
-            buffer.copyFrom (1, 0, buffer, 0, 0, buffer.getNumSamples());
-        else if (peak[1] > 0.0001f && peak[0] <= peak[1] * 0.01f)
-            buffer.copyFrom (0, 0, buffer, 1, 0, buffer.getNumSamples());
-    }
-    else if (buffer.getNumChannels() == 1)
+    for (int i = 0; i < num; ++i)
+        x[i] = dcBlock.processSample (x[i]);
+
+    // ---------- caixa: IR do usuario ou caixa embutida ----------
+    if (param ("cabOn") > 0.5f)
     {
-        float peak = 0.0f;
-        const auto* d = buffer.getReadPointer (0);
-        for (int i = 0; i < buffer.getNumSamples(); ++i)
-            peak = juce::jmax (peak, std::abs (d[i]));
-        inputLevel.store (peak);
-    }
-    for (int ch = getTotalNumInputChannels(); ch < buffer.getNumChannels(); ++ch)
-        if (ch > 1)
-            buffer.clear (ch, 0, buffer.getNumSamples());
-
-    const float inGain  = juce::Decibels::decibelsToGain (apvts.getRawParameterValue ("inputGain")->load());
-    const bool driveOn  = apvts.getRawParameterValue ("driveOn")->load() > 0.5f;
-    const float drive   = driveOn ? apvts.getRawParameterValue ("drive")->load() / 100.0f : 0.0f; // 0..1
-    const float outGain = juce::Decibels::decibelsToGain (apvts.getRawParameterValue ("outputGain")->load());
-    const float driveAmt = 1.0f + drive * 20.0f;
-
-    const float bassDb = apvts.getRawParameterValue ("bass")->load();
-    const float midDb = apvts.getRawParameterValue ("mid")->load();
-    const float trebleDb = apvts.getRawParameterValue ("treble")->load();
-    const float presenceDb = apvts.getRawParameterValue ("presence")->load();
-    const bool delayOn  = apvts.getRawParameterValue ("delayOn")->load() > 0.5f;
-    const bool reverbOn = apvts.getRawParameterValue ("reverbOn")->load() > 0.5f;
-    const float reverbMix = reverbOn ? apvts.getRawParameterValue ("reverbMix")->load() / 100.0f * 0.6f : 0.0f;
-    const float delayMix  = delayOn  ? apvts.getRawParameterValue ("delayMix")->load() / 100.0f * 0.5f : 0.0f;
-    const int delaySamples = (int) (currentSampleRate * 0.375); // colcheia pontuada a 80bpm aprox.
-
-    // EQ simples de 1 polo por banda (low/high shelf aprox. + presenca)
-    const float bassGain = juce::Decibels::decibelsToGain (bassDb);
-    const float midGain = juce::Decibels::decibelsToGain (midDb);
-    const float trebleGain = juce::Decibels::decibelsToGain (trebleDb);
-
-    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-    {
-        auto* data = buffer.getWritePointer (ch);
-        auto& st = filters[(size_t) juce::jmin (ch, 1)];
-        for (int i = 0; i < buffer.getNumSamples(); ++i)
+        if (userIR.load())
         {
-            float x = data[i] * inGain;
-            // Drive em 0 = clean de verdade; sobe misturando o saturado.
-            const float driven = std::tanh (x * driveAmt) / std::tanh (driveAmt);
-            x = x * (1.0f - drive) + driven * drive;
-            // lowpass lento = graves; resto = medios/agudos
-            st.low += 0.02f * (x - st.low);
-            st.high += 0.35f * (x - st.high);
-            float low = st.low;
-            float high = x - st.high;
-            float mid = x - low - high;
-            x = low * bassGain + mid * midGain + high * trebleGain;
-            // Presence: brilho pos-EQ (realca a faixa mais alta, tipo presence de amp)
-            st.pres += 0.55f * (x - st.pres);
-            x += (x - st.pres) * (juce::Decibels::decibelsToGain (presenceDb) - 1.0f) * 0.7f;
-            // delay simples com realimentacao, buffer proprio de cada canal
-            auto& delayBuffer = delayBuffers[(size_t) juce::jmin (ch, 1)];
-            auto& writePos = delayWrite[(size_t) juce::jmin (ch, 1)];
-            if (! delayBuffer.empty())
-            {
-                size_t readPos = (writePos + delayBuffer.size() - (size_t) juce::jmax (1, delaySamples)) % delayBuffer.size();
-                float delayed = delayBuffer[readPos];
-                delayBuffer[writePos] = x + delayed * 0.35f;
-                writePos = (writePos + 1) % delayBuffer.size();
-                x = x * (1.0f - delayMix) + delayed * delayMix;
-            }
-            // reverb simples: rede de realimentacao com lowpass (ambiente de igreja)
-            st.verb += 0.08f * (x - st.verb);
-            float wet = st.verb * 0.7f + st.verb2 * 0.3f;
-            st.verb2 += 0.03f * (st.verb - st.verb2);
-            x = x * (1.0f - reverbMix) + wet * reverbMix;
-            data[i] = x * outGain;
+            juce::dsp::ProcessContextReplacing<float> ctx (block);
+            cab.process (ctx);
+            // A normalizacao do JUCE deixa o IR bem baixo; compensa o volume.
+            juce::FloatVectorOperations::multiply (x, 5.0f, num);
         }
+        else
+            for (int i = 0; i < num; ++i)
+                x[i] = cabLP2.processSample (cabLP1.processSample (cabBite.processSample (
+                           cabBody.processSample (cabHP.processSample (x[i])))));
     }
-    float outPeak = 0.0f;
-    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+
+    // ---------- EQ ----------
+    for (int i = 0; i < num; ++i)
+        x[i] = presenceF.processSample (trebleF.processSample (midF.processSample (bassF.processSample (x[i]))));
+
+    // ---------- delay (repeticoes vao escurecendo) ----------
+    delayMixS.setTargetValue (param ("delayOn") > 0.5f ? param ("delayMix") / 100.0f * 0.6f : 0.0f);
+    delaySamples.setTargetValue ((float) (param ("delayTime") * 0.001 * currentSampleRate));
+    const float damp = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 3200.0 / currentSampleRate));
+    for (int i = 0; i < num; ++i)
     {
-        const auto* d = buffer.getReadPointer (ch);
-        for (int i = 0; i < buffer.getNumSamples(); ++i)
-            outPeak = juce::jmax (outPeak, std::abs (d[i]));
+        const float wet = delayLine.popSample (0, delaySamples.getNextValue());
+        delayDamp += damp * (wet - delayDamp);
+        delayLine.pushSample (0, x[i] + delayDamp * 0.38f);
+        x[i] += wet * delayMixS.getNextValue();
     }
-    outputLevel.store (outPeak);
+
+    // ---------- reverb estereo, saida e limiter ----------
+    const int outs = juce::jmin (2, buffer.getNumChannels());
+    for (int ch = 0; ch < outs; ++ch)
+        buffer.copyFrom (ch, start, x, num);
+    for (int ch = 2; ch < buffer.getNumChannels(); ++ch)
+        buffer.clear (ch, start, num);
+
+    const float mix = param ("reverbOn") > 0.5f ? param ("reverbMix") / 100.0f : 0.0f;
+    juce::dsp::Reverb::Parameters rv;
+    rv.roomSize = 0.55f + mix * 0.35f;
+    rv.damping  = 0.45f;
+    rv.width    = 1.0f;
+    rv.wetLevel = mix * 0.35f;
+    rv.dryLevel = 0.5f; // juce::Reverb multiplica o dry por 2
+    reverb.setParameters (rv);
+
+    auto out = juce::dsp::AudioBlock<float> (buffer).getSubsetChannelBlock (0, (size_t) outs)
+                   .getSubBlock ((size_t) start, (size_t) num);
+    juce::dsp::ProcessContextReplacing<float> ctx (out);
+    reverb.process (ctx);
+
+    outGain.setTargetValue (juce::Decibels::decibelsToGain (param ("outputGain")));
+    for (int i = 0; i < num; ++i)
+    {
+        const float g = outGain.getNextValue();
+        for (int ch = 0; ch < outs; ++ch)
+            out.getChannelPointer ((size_t) ch)[i] *= g;
+    }
+    limiter.process (ctx);
+}
+
+juce::Result CoroaAmpProcessor::loadCapture (const juce::File& file)
+{
+    auto result = nam.load (file);
+    if (result.wasOk())
+        apvts.state.setProperty ("namPath", file.getFullPathName(), nullptr);
+    return result;
+}
+
+juce::Result CoroaAmpProcessor::loadCabIR (const juce::File& file)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (reader == nullptr || reader->lengthInSamples < 1)
+        return juce::Result::fail ("Nao consegui abrir o IR (use um .wav ou .aif).");
+    if ((double) reader->lengthInSamples / reader->sampleRate > 2.0)
+        return juce::Result::fail ("IR muito longo para ser de caixa (maximo 2 s).");
+
+    cab.loadImpulseResponse (file, juce::dsp::Convolution::Stereo::no,
+                             juce::dsp::Convolution::Trim::yes, 0,
+                             juce::dsp::Convolution::Normalise::yes);
+    userIR = true;
+    apvts.state.setProperty ("irPath", file.getFullPathName(), nullptr);
+    return juce::Result::ok();
+}
+
+void CoroaAmpProcessor::clearCapture()
+{
+    nam.clear();
+    apvts.state.removeProperty ("namPath", nullptr);
+}
+
+void CoroaAmpProcessor::clearCabIR()
+{
+    userIR = false;
+    apvts.state.removeProperty ("irPath", nullptr);
+}
+
+juce::File CoroaAmpProcessor::getCaptureFile() const
+{
+    const auto path = apvts.state.getProperty ("namPath").toString();
+    return path.isEmpty() ? juce::File() : juce::File (path);
+}
+
+juce::File CoroaAmpProcessor::getCabIRFile() const
+{
+    const auto path = apvts.state.getProperty ("irPath").toString();
+    return path.isEmpty() ? juce::File() : juce::File (path);
 }
 
 juce::AudioProcessorEditor* CoroaAmpProcessor::createEditor()
@@ -183,7 +350,18 @@ void CoroaAmpProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))
+        {
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
+
+            // Reabre os arquivos do projeto. Se sumiram, o caminho fica salvo e a
+            // interface avisa; o som usa o amp/caixa embutidos.
+            const auto capture = getCaptureFile();
+            const auto ir = getCabIRFile();
+            if (capture == juce::File() || nam.load (capture).failed())
+                nam.clear();
+            if (ir == juce::File() || loadCabIR (ir).failed())
+                userIR = false;
+        }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

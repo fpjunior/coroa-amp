@@ -46,3 +46,12 @@ que a gente resolve junto.
 - **Amplificador** (centro): GAIN, BASS, MID, TREBLE, PRESENCE e MASTER nos knobs do painel; arraste na vertical. DELAY e REVERB ficam nos knobs das laterais; INPUT no canto superior direito.
 - **Cenas A-E** (embaixo): CLEAN, CRUNCH, DRIVE, AMBIENTE e SOLO aplicam o timbre completo com um clique.
 - Medidores IN/OUT no topo: se o IN nao mexer, o sinal nao esta chegando ao plugin.
+
+## Capturas NAM e IR de caixa
+- **Carregar captura (.nam)**: substitui o amp embutido. Use a interface de audio na taxa da captura (normalmente **48000 Hz**); o plugin avisa se estiver diferente.
+- **Carregar caixa (IR)**: arquivo .wav/.aif de ate 2 s. Se a captura ja inclui caixa ("full rig"), desligue o bloco **CAB** na cadeia.
+- O botao **X** volta para o amp ou a caixa embutidos.
+- **GATE** corta o ruido (gire para a direita se chiar); **TEMPO ms** ajusta o delay.
+- O projeto guarda o caminho dos arquivos: se mover o arquivo, carregue de novo.
+- Para vender o produto, so inclua capturas e IRs seus ou com autorizacao por escrito.
+- A primeira compilacao baixa tambem o NeuralAmpModelerCore e o Eigen. Precisa de CMake 3.24+.

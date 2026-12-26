@@ -158,11 +158,15 @@ struct SceneButton final : juce::Component
 struct CoroaAmpEditor::Impl
 {
     CoroaLookAndFeel lnf;
-    juce::Slider input, gain, bass, mid, treble, presence, master, delay, reverb;
-    juce::Label inputL, gainL, bassL, midL, trebleL, presenceL, masterL, delayL, reverbL;
+    juce::Slider input, gain, bass, mid, treble, presence, master, delay, reverb, gate, time;
+    juce::Label inputL, gainL, bassL, midL, trebleL, presenceL, masterL, delayL, reverbL, gateL, timeL;
     using Att = juce::AudioProcessorValueTreeState::SliderAttachment;
-    std::unique_ptr<Att> inputA, gainA, bassA, midA, trebleA, presenceA, masterA, delayA, reverbA;
-    ChainBlock inBlock, driveBlock, ampBlock, delayBlock, reverbBlock, outBlock;
+    std::unique_ptr<Att> inputA, gainA, bassA, midA, trebleA, presenceA, masterA, delayA, reverbA, gateA, timeA;
+    juce::TextButton loadNam { "Carregar captura (.nam)" }, loadIr { "Carregar caixa (IR)" };
+    juce::TextButton clearNam { "X" }, clearIr { "X" };
+    juce::Label namName, irName;
+    std::unique_ptr<juce::FileChooser> chooser;
+    ChainBlock inBlock, driveBlock, ampBlock, cabBlock, delayBlock, reverbBlock, outBlock;
     SceneButton sceneButtons[5];
 };
 
@@ -196,6 +200,28 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     impl->delayA    = setupKnob (impl->delay,    impl->delayL,    "DELAY",    "delayMix");
     impl->reverbA   = setupKnob (impl->reverb,   impl->reverbL,   "REVERB",   "reverbMix");
 
+    impl->gateA     = setupKnob (impl->gate,     impl->gateL,     "GATE",     "gate");
+    impl->timeA     = setupKnob (impl->time,     impl->timeL,     "TEMPO ms", "delayTime");
+
+    for (auto* b : { &impl->loadNam, &impl->loadIr, &impl->clearNam, &impl->clearIr })
+    {
+        b->setColour (juce::TextButton::buttonColourId, bgDark);
+        b->setColour (juce::TextButton::textColourOffId, cream);
+        addAndMakeVisible (*b);
+    }
+    for (auto* l : { &impl->namName, &impl->irName })
+    {
+        l->setColour (juce::Label::textColourId, cream);
+        l->setColour (juce::Label::backgroundColourId, bgDark.withAlpha (0.88f));
+        l->setJustificationType (juce::Justification::centred);
+        l->setFont (juce::FontOptions (12.0f));
+        addAndMakeVisible (*l);
+    }
+    impl->loadNam.onClick  = [this] { chooseFile (true); };
+    impl->loadIr.onClick   = [this] { chooseFile (false); };
+    impl->clearNam.onClick = [this] { processor.clearCapture(); refreshFileLabels(); };
+    impl->clearIr.onClick  = [this] { processor.clearCabIR(); refreshFileLabels(); };
+
     auto setupBlock = [this] (ChainBlock& b, const char* name, juce::Colour body,
                               bool toggleable, const char* paramId)
     {
@@ -209,6 +235,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     setupBlock (impl->inBlock,     "IN",     juce::Colour (0xff274435), false, nullptr);
     setupBlock (impl->driveBlock,  "DRIVE",  juce::Colour (0xff6e4a1f), true,  "driveOn");
     setupBlock (impl->ampBlock,    "AMP/EQ", juce::Colour (0xff1f4d33), false, nullptr);
+    setupBlock (impl->cabBlock,    "CAB",    juce::Colour (0xff4a3a28), true,  "cabOn");
     setupBlock (impl->delayBlock,  "DELAY",  juce::Colour (0xff274b63), true,  "delayOn");
     setupBlock (impl->reverbBlock, "REVERB", juce::Colour (0xff3d2b57), true,  "reverbOn");
     setupBlock (impl->outBlock,    "OUT",    juce::Colour (0xff274435), false, nullptr);
@@ -224,6 +251,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     setResizable (true, true);
     setResizeLimits (940, 600, 1600, 1000);
     setSize (1180, 720);
+    refreshFileLabels();
     startTimerHz (24); // medidores IN/OUT + LEDs da cadeia
 }
 
@@ -248,6 +276,43 @@ void CoroaAmpEditor::toggleBoolParam (const char* id)
     setParam (id, getBoolParam (id) ? 0.0f : 1.0f);
 }
 
+void CoroaAmpEditor::chooseFile (bool capture)
+{
+    auto current = capture ? processor.getCaptureFile() : processor.getCabIRFile();
+    impl->chooser = std::make_unique<juce::FileChooser> (
+        capture ? "Escolha a captura NAM" : "Escolha o IR da caixa",
+        current, capture ? "*.nam" : "*.wav;*.aif;*.aiff");
+
+    impl->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), capture] (const juce::FileChooser& fc)
+        {
+            const auto file = fc.getResult();
+            if (safe == nullptr || file == juce::File())
+                return;
+            const auto result = capture ? safe->processor.loadCapture (file) : safe->processor.loadCabIR (file);
+            if (result.failed())
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                        "Coroa Amp", result.getErrorMessage());
+            safe->refreshFileLabels();
+        });
+}
+
+void CoroaAmpEditor::refreshFileLabels()
+{
+    auto describe = [] (const juce::File& f, const char* fallback)
+    {
+        if (f == juce::File()) return juce::String (fallback);
+        if (! f.existsAsFile()) return "NAO ENCONTRADO: " + f.getFileName();
+        return f.getFileNameWithoutExtension();
+    };
+    auto name = describe (processor.getCaptureFile(), "Amp embutido");
+    const double rate = processor.getCaptureSampleRate();
+    if (rate > 0.0 && processor.getSampleRate() > 0.0 && std::abs (rate - processor.getSampleRate()) > 1.0)
+        name = "AJUSTE O AUDIO PARA " + juce::String (juce::roundToInt (rate)) + " Hz - " + name;
+    impl->namName.setText (name, juce::dontSendNotification);
+    impl->irName.setText (describe (processor.getCabIRFile(), "Caixa embutida"), juce::dontSendNotification);
+}
+
 void CoroaAmpEditor::applyScene (int index)
 {
     const auto& s = scenes[index];
@@ -264,6 +329,7 @@ void CoroaAmpEditor::applyScene (int index)
     setParam ("driveOn", 1.0f);
     setParam ("delayOn", 1.0f);
     setParam ("reverbOn", 1.0f);
+    setParam ("cabOn", 1.0f);
     repaint();
 }
 
@@ -282,10 +348,10 @@ void CoroaAmpEditor::resized()
 
     // cadeia: 6 blocos com setas entre eles (setas desenhadas no paint)
     auto chain = chainArea.reduced (28, 26);
-    const int blockW = juce::jmin (132, (chain.getWidth() - 5 * 34) / 6);
-    const int totalW = blockW * 6 + 5 * 34;
+    const int blockW = juce::jmin (132, (chain.getWidth() - 6 * 34) / 7);
+    const int totalW = blockW * 7 + 6 * 34;
     chain = chain.withSizeKeepingCentre (totalW, chain.getHeight());
-    ChainBlock* blocks[6] = { &impl->inBlock, &impl->driveBlock, &impl->ampBlock,
+    ChainBlock* blocks[7] = { &impl->inBlock, &impl->driveBlock, &impl->ampBlock, &impl->cabBlock,
                               &impl->delayBlock, &impl->reverbBlock, &impl->outBlock };
     for (auto* b : blocks)
     {
@@ -311,12 +377,33 @@ void CoroaAmpEditor::resized()
     }
 
     // DELAY/REVERB: knobs pequenos nas laterais do amp
-    auto sideL = ampArea.withWidth (104).withSizeKeepingCentre (104, 110);
+    auto sideL = ampArea.withWidth (104).withSizeKeepingCentre (104, 220);
+    auto gateArea = sideL.removeFromTop (110);
+    impl->gateL.setBounds (gateArea.removeFromTop (16));
+    impl->gate.setBounds (gateArea.withSizeKeepingCentre (76, 76));
     impl->delayL.setBounds (sideL.removeFromTop (16));
     impl->delay.setBounds (sideL.withSizeKeepingCentre (76, 76));
-    auto sideR = ampArea.withTrimmedLeft (ampArea.getWidth() - 104).withSizeKeepingCentre (104, 110);
+    auto sideR = ampArea.withTrimmedLeft (ampArea.getWidth() - 104).withSizeKeepingCentre (104, 220);
+    auto timeArea = sideR.removeFromTop (110);
+    impl->timeL.setBounds (timeArea.removeFromTop (16));
+    impl->time.setBounds (timeArea.withSizeKeepingCentre (76, 76));
     impl->reverbL.setBounds (sideR.removeFromTop (16));
     impl->reverb.setBounds (sideR.withSizeKeepingCentre (76, 76));
+
+    // arquivos de captura e IR, sobre a grade do falante
+    auto grille = ampBox.withTrimmedTop (118).reduced (18, 14);
+    auto files = grille.withTrimmedTop (44).withSizeKeepingCentre (juce::jmin (440, grille.getWidth() - 20), 68)
+                     .withBottomY (grille.getBottom() - 10);
+    auto row = [&files] (juce::TextButton& load, juce::Label& label, juce::TextButton& clear)
+    {
+        auto r = files.removeFromTop (30);
+        load.setBounds (r.removeFromLeft (170));
+        clear.setBounds (r.removeFromRight (30));
+        label.setBounds (r.reduced (6, 0));
+        files.removeFromTop (6);
+    };
+    row (impl->loadNam, impl->namName, impl->clearNam);
+    row (impl->loadIr, impl->irName, impl->clearIr);
 
     // cenas A-E
     auto scenesRow = scenesArea.reduced (28, 12);
@@ -330,6 +417,7 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
 {
     // sincroniza LEDs/destaques com os parametros
     impl->driveBlock.on  = getBoolParam ("driveOn");
+    impl->cabBlock.on    = getBoolParam ("cabOn");
     impl->delayBlock.on  = getBoolParam ("delayOn");
     impl->reverbBlock.on = getBoolParam ("reverbOn");
     for (int i = 0; i < 5; ++i)
@@ -391,10 +479,10 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     g.drawText ("CADEIA DE SINAL  (clique num pedal para ligar/desligar)",
                 chainArea.reduced (28, 4).withHeight (20), juce::Justification::centredLeft, false);
 
-    ChainBlock* blocks[6] = { &impl->inBlock, &impl->driveBlock, &impl->ampBlock,
+    ChainBlock* blocks[7] = { &impl->inBlock, &impl->driveBlock, &impl->ampBlock, &impl->cabBlock,
                               &impl->delayBlock, &impl->reverbBlock, &impl->outBlock };
     g.setColour (goldDim);
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 6; ++i)
     {
         const auto a = blocks[i]->getBounds();
         const auto b = blocks[i + 1]->getBounds();
