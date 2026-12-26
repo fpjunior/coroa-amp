@@ -70,3 +70,10 @@ MIX, TONE, FEEDBACK e TIME; **TAP TEMPO** no footswitch direito; **SYNC** usa o 
 ## Telas de drive e reverb
 Clique em **DRIVE** (DRIVE, TONE, LEVEL) ou **REVERB** (MIX, SIZE, TONE); o footswitch liga/desliga.
 O **GAIN** do amp agora e separado do drive: ajusta o volume que entra na captura.
+
+## CAB MIX e latencia (merge main + nam-e-ir, 26/12/2026)
+O knob **CAB MIX** (lateral direita) mistura o som com/sem caixa; 100 = so caixa.
+Uma unica convolucao de caixa fica ativa (IR embutido ou carregado); sem IR, vale a
+caixa embutida por filtros. Para tocar com o minimo de atraso: buffer **64** (ou 32,
+se nao estalar), sample rate **48000 Hz**, **Direct Monitor desligado** na Scarlett
+Solo, fone com fio e apps pesados fechados.

@@ -162,10 +162,10 @@ struct SceneButton final : juce::Component
 struct CoroaAmpEditor::Impl
 {
     CoroaLookAndFeel lnf;
-    juce::Slider input, gain, bass, mid, treble, presence, master, delay, reverb, gate, time;
-    juce::Label inputL, gainL, bassL, midL, trebleL, presenceL, masterL, delayL, reverbL, gateL, timeL;
+    juce::Slider input, gain, bass, mid, treble, presence, master, delay, reverb, gate, time, cabMix;
+    juce::Label inputL, gainL, bassL, midL, trebleL, presenceL, masterL, delayL, reverbL, gateL, timeL, cabMixL;
     using Att = juce::AudioProcessorValueTreeState::SliderAttachment;
-    std::unique_ptr<Att> inputA, gainA, bassA, midA, trebleA, presenceA, masterA, delayA, reverbA, gateA, timeA;
+    std::unique_ptr<Att> inputA, gainA, bassA, midA, trebleA, presenceA, masterA, delayA, reverbA, gateA, timeA, cabMixA;
     juce::TextButton loadNam { "Carregar captura (.nam)" }, loadIr { "Carregar caixa (IR)" };
     juce::ComboBox cabBox;
     juce::Image ampImage = juce::ImageCache::getFromMemory (ArtData::amp_png, ArtData::amp_pngSize);
@@ -211,6 +211,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
 
     impl->gateA     = setupKnob (impl->gate,     impl->gateL,     "GATE",     "gate");
     impl->timeA     = setupKnob (impl->time,     impl->timeL,     "TEMPO ms", "delayTime");
+    impl->cabMixA   = setupKnob (impl->cabMix,   impl->cabMixL,   "CAB MIX",  "cabMix");
 
     for (auto* b : { &impl->loadNam, &impl->loadIr, &impl->clearNam, &impl->clearIr })
     {
@@ -408,6 +409,7 @@ void CoroaAmpEditor::applyScene (int index)
     setParam ("outputGain", s.output);
     setParam ("driveOn", 1.0f);
     setParam ("delayOn", 1.0f);
+    setParam ("cabMix", 100.0f); // cena sempre com caixa cheia (merge main)
     setParam ("reverbOn", 1.0f);
     setParam ("cabOn", processor.captureIncludesCab() ? 0.0f : 1.0f);
     repaint();
@@ -476,12 +478,15 @@ void CoroaAmpEditor::resized()
     impl->gate.setBounds (gateArea.withSizeKeepingCentre (76, 76));
     impl->delayL.setBounds (sideL.removeFromTop (16));
     impl->delay.setBounds (sideL.withSizeKeepingCentre (76, 76));
-    auto sideR = ampArea.withTrimmedLeft (ampArea.getWidth() - 104).withSizeKeepingCentre (104, 220);
+    auto sideR = ampArea.withTrimmedLeft (ampArea.getWidth() - 104).withSizeKeepingCentre (104, 330);
     auto timeArea = sideR.removeFromTop (110);
     impl->timeL.setBounds (timeArea.removeFromTop (16));
     impl->time.setBounds (timeArea.withSizeKeepingCentre (76, 76));
-    impl->reverbL.setBounds (sideR.removeFromTop (16));
-    impl->reverb.setBounds (sideR.withSizeKeepingCentre (76, 76));
+    auto reverbArea = sideR.removeFromTop (110);
+    impl->reverbL.setBounds (reverbArea.removeFromTop (16));
+    impl->reverb.setBounds (reverbArea.withSizeKeepingCentre (76, 76));
+    impl->cabMixL.setBounds (sideR.removeFromTop (16));
+    impl->cabMix.setBounds (sideR.withSizeKeepingCentre (76, 76));
 
     // arquivos de captura e IR, sobre a grade do falante
     const auto grille = onAmp (ampBox, 60, 80, 920, 200);

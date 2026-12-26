@@ -124,6 +124,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
         juce::ParameterID { "reverbOn", 1 }, "Reverb On", true));
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "cabOn", 1 }, "Cab On", true));
+    // Veio da main (bloco CAB): mistura seco/molhado da caixa.
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "cabMix", 1 }, "Cab Mix",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f));
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "gate", 1 }, "Gate",
         juce::NormalisableRange<float> (-90.0f, -30.0f, 0.5f), -65.0f));
@@ -163,6 +167,7 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     maxBlockSize = juce::jmax (16, samplesPerBlock);
     mono.setSize (1, maxBlockSize);
     echo.setSize (2, maxBlockSize);
+    cabDry.setSize (1, maxBlockSize);
 
     const juce::dsp::ProcessSpec monoSpec { sampleRate, (juce::uint32) maxBlockSize, 1 };
     const juce::dsp::ProcessSpec stereoSpec { sampleRate, (juce::uint32) maxBlockSize, 2 };
@@ -355,8 +360,15 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
         x[i] = dcBlock.processSample (x[i]);
 
     // ---------- caixa: IR do usuario ou caixa embutida ----------
+    // Merge main+nam-e-ir: uma unica convolucao (a da nam-e-ir, com IR
+    // embutido/carregado); da main veio o CAB MIX seco/molhado. O IR
+    // sintetico da main nao entra: a caixa embutida daqui ja faz esse papel.
     if (param ("cabOn") > 0.5f)
     {
+        const float mix = param ("cabMix") / 100.0f;
+        auto* dry = cabDry.getWritePointer (0);
+        if (mix < 0.999f)
+            juce::FloatVectorOperations::copy (dry, x, num);
         if (userIR.load())
         {
             juce::dsp::ProcessContextReplacing<float> ctx (block);
@@ -368,6 +380,9 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
             for (int i = 0; i < num; ++i)
                 x[i] = cabLP2.processSample (cabLP1.processSample (cabBite.processSample (
                            cabBody.processSample (cabHP.processSample (x[i])))));
+        if (mix < 0.999f)
+            for (int i = 0; i < num; ++i)
+                x[i] = dry[i] * (1.0f - mix) + x[i] * mix;
     }
 
     // ---------- EQ ----------

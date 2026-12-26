@@ -79,7 +79,7 @@ private:
     float gateEnv = 0.0f, gateGain = 1.0f;
     std::array<float, 2> delayDamp {};
     int activeInput = 0;
-    juce::AudioBuffer<float> mono, echo;
+    juce::AudioBuffer<float> mono, echo, cabDry;
     double currentSampleRate = 48000.0;
     int maxBlockSize = 512;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CoroaAmpProcessor)
