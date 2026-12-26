@@ -8,7 +8,8 @@ const juce::Colour cream { 0xfff2ead2 };
 
 DelayPanel::DelayPanel (CoroaAmpProcessor& p)
     : processor (p),
-      image (juce::ImageCache::getFromMemory (ArtData::pedal_delay_png, ArtData::pedal_delay_pngSize))
+      image (juce::ImageCache::getFromMemory (ArtData::pedal_delay_png, ArtData::pedal_delay_pngSize)),
+      lever (juce::ImageCache::getFromMemory (ArtData::chave_png, ArtData::chave_pngSize))
 {
     auto setup = [this] (juce::Slider& s, const char* id)
     {
@@ -80,14 +81,13 @@ void DelayPanel::paint (juce::Graphics& g)
     // chaves SYNC e PING PONG, entre os knobs
     auto toggle = [&] (float y, bool on, const char* name)
     {
-        const auto base = onPedal (282, y - 18, 36, 36);
-        g.setColour (juce::Colour (0xffc9ccd0));
-        g.fillEllipse (base);
-        const auto from = base.getCentre();
-        const juce::Point<float> to (from.x, from.y + (on ? -28.0f : 28.0f) * s);
-        g.setColour (juce::Colour (0xffeeeeee));
-        g.drawLine ({ from, to }, 14.0f * s);
-        g.fillEllipse (juce::Rectangle<float> (24 * s, 24 * s).withCentre (to));
+        // mesma chave do cabecote: alavanca para baixo = desligada, para cima = ligada
+        const auto area = onPedal (262, y - 38, 76, 76);
+        const float k = area.getWidth() / (float) lever.getWidth();
+        auto placed = juce::AffineTransform::scale (k).translated (area.getX(), area.getY());
+        if (on)
+            placed = juce::AffineTransform::verticalFlip ((float) lever.getHeight()).followedBy (placed);
+        g.drawImageTransformed (lever, placed);
         text (name, onPedal (245, y + 48, 110, 26), 23, cream);
     };
     toggle (150, sync, "SYNC");

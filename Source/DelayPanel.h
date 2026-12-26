@@ -17,7 +17,7 @@ private:
     void set (const char* id, float value);
 
     CoroaAmpProcessor& processor;
-    juce::Image image;
+    juce::Image image, lever;
     juce::Slider time, division, feedback, tone, mix;
     using Att = juce::AudioProcessorValueTreeState::SliderAttachment;
     std::unique_ptr<Att> timeA, divisionA, feedbackA, toneA, mixA;
