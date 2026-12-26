@@ -40,3 +40,9 @@ Se sair som só de um lado, confira o canal de entrada ativo no passo 3.
 ## Se travar
 Me manda o erro exatamente como apareceu (print ou texto do terminal)
 que a gente resolve junto.
+
+## Interface v2
+- **Cadeia de sinal** (topo): clique em DRIVE, DELAY ou REVERB para ligar/desligar o pedal (LED apaga quando desligado).
+- **Amplificador** (centro): GAIN, BASS, MID, TREBLE, PRESENCE e MASTER nos knobs do painel; arraste na vertical. DELAY e REVERB ficam nos knobs das laterais; INPUT no canto superior direito.
+- **Cenas A-E** (embaixo): CLEAN, CRUNCH, DRIVE, AMBIENTE e SOLO aplicam o timbre completo com um clique.
+- Medidores IN/OUT no topo: se o IN nao mexer, o sinal nao esta chegando ao plugin.

@@ -36,6 +36,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "outputGain", 1 }, "Output",
         juce::NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "presence", 1 }, "Presence",
+        juce::NormalisableRange<float> (-12.0f, 12.0f, 0.1f), 0.0f));
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "driveOn", 1 }, "Drive On", true));
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "delayOn", 1 }, "Delay On", true));
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "reverbOn", 1 }, "Reverb On", true));
     return { params.begin(), params.end() };
 }
 
@@ -90,15 +99,19 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             buffer.clear (ch, 0, buffer.getNumSamples());
 
     const float inGain  = juce::Decibels::decibelsToGain (apvts.getRawParameterValue ("inputGain")->load());
-    const float drive   = apvts.getRawParameterValue ("drive")->load() / 100.0f; // 0..1
+    const bool driveOn  = apvts.getRawParameterValue ("driveOn")->load() > 0.5f;
+    const float drive   = driveOn ? apvts.getRawParameterValue ("drive")->load() / 100.0f : 0.0f; // 0..1
     const float outGain = juce::Decibels::decibelsToGain (apvts.getRawParameterValue ("outputGain")->load());
     const float driveAmt = 1.0f + drive * 20.0f;
 
     const float bassDb = apvts.getRawParameterValue ("bass")->load();
     const float midDb = apvts.getRawParameterValue ("mid")->load();
     const float trebleDb = apvts.getRawParameterValue ("treble")->load();
-    const float reverbMix = apvts.getRawParameterValue ("reverbMix")->load() / 100.0f * 0.6f;
-    const float delayMix = apvts.getRawParameterValue ("delayMix")->load() / 100.0f * 0.5f;
+    const float presenceDb = apvts.getRawParameterValue ("presence")->load();
+    const bool delayOn  = apvts.getRawParameterValue ("delayOn")->load() > 0.5f;
+    const bool reverbOn = apvts.getRawParameterValue ("reverbOn")->load() > 0.5f;
+    const float reverbMix = reverbOn ? apvts.getRawParameterValue ("reverbMix")->load() / 100.0f * 0.6f : 0.0f;
+    const float delayMix  = delayOn  ? apvts.getRawParameterValue ("delayMix")->load() / 100.0f * 0.5f : 0.0f;
     const int delaySamples = (int) (currentSampleRate * 0.375); // colcheia pontuada a 80bpm aprox.
 
     // EQ simples de 1 polo por banda (low/high shelf aprox. + presenca)
@@ -123,6 +136,9 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             float high = x - st.high;
             float mid = x - low - high;
             x = low * bassGain + mid * midGain + high * trebleGain;
+            // Presence: brilho pos-EQ (realca a faixa mais alta, tipo presence de amp)
+            st.pres += 0.55f * (x - st.pres);
+            x += (x - st.pres) * (juce::Decibels::decibelsToGain (presenceDb) - 1.0f) * 0.7f;
             // delay simples com realimentacao, buffer proprio de cada canal
             auto& delayBuffer = delayBuffers[(size_t) juce::jmin (ch, 1)];
             auto& writePos = delayWrite[(size_t) juce::jmin (ch, 1)];

@@ -16,3 +16,17 @@ Plugin de guitarra (VST3/AU) com os timbres do Júnior Coroa: presets prontos pa
 - Kiln (Bruno Cordeiro): vitalício R$ 299,99 — prova de mercado pagante no Brasil.
 - Neural Amp Modeler: tecnologia aberta de captura.
 - JUCE 8: framework C++ para VST3/AU/Standalone.
+
+## Interface v2 (25/12/2026)
+Janela 1180x720 redimensionavel: cadeia de sinal clicavel no topo
+(IN -> DRIVE -> AMP/EQ -> DELAY -> REVERB -> OUT, pedais ligam/desligam),
+amplificador desenhado em vetor no centro (GAIN/BASS/MID/TREBLE/PRESENCE/MASTER),
+cenas A-E embaixo (CLEAN/CRUNCH/DRIVE/AMBIENTE/SOLO), medidores IN/OUT no topo.
+Identidade propria verde escuro/dourado; nao copiar arte de plugins comerciais.
+
+## Proximas fases da interface
+- Arrastar para reordenar os blocos da cadeia de sinal.
+- Afinador embutido (com mute).
+- IR de caixa (convolucao) como bloco CAB na cadeia.
+- Captura neural NAM dos timbres do Fernando como bloco AMP alternativo.
+- Presets salvos pelo usuario e tap tempo do delay.
