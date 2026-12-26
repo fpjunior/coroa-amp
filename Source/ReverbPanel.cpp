@@ -24,6 +24,7 @@ ReverbPanel::ReverbPanel (CoroaAmpProcessor& p)
     decayA   = setup (decay, "reverbSize");
     toneA    = setup (tone, "reverbTone");
     shimmerA = setup (shimmer, "reverbShimmer");
+    riseA    = setup (rise, "swellTime");
 }
 
 juce::Rectangle<float> ReverbPanel::pedalBounds() const
@@ -48,6 +49,7 @@ void ReverbPanel::resized()
     decay.setBounds (at (438, 142));
     tone.setBounds (at (162, 372));
     shimmer.setBounds (at (438, 372));
+    rise.setBounds (onPedal (251, 26, 98, 98).toNearestInt()); // tempo de subida do swell
 }
 
 void ReverbPanel::paint (juce::Graphics& g)
@@ -55,6 +57,8 @@ void ReverbPanel::paint (juce::Graphics& g)
     const bool cloud = isOn ("reverbType"), active = isOn ("reverbOn");
     shimmer.setEnabled (cloud); // shimmer so existe no cloud
     shimmer.setAlpha (cloud ? 1.0f : 0.35f);
+    const bool swell = isOn ("reverbSwell");
+    rise.setAlpha (swell ? 1.0f : 0.35f);
 
     const float s = pedalBounds().getWidth() / 600.0f;
     g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
@@ -71,13 +75,20 @@ void ReverbPanel::paint (juce::Graphics& g)
     text ("TONE", onPedal (62, 456, 200, 32), 28, cream);
     text ("SHIMMER", onPedal (338, 456, 200, 32), 28, cream.withAlpha (cloud ? 1.0f : 0.4f));
 
-    // chave ROOM (baixo) / CLOUD (cima), a mesma do cabecote
-    const auto area = onPedal (262, 212, 76, 76);
-    auto placed = juce::AffineTransform::scale (area.getWidth() / (float) lever.getWidth())
-                      .translated (area.getX(), area.getY());
-    if (cloud)
-        placed = juce::AffineTransform::verticalFlip ((float) lever.getHeight()).followedBy (placed);
-    g.drawImageTransformed (lever, placed);
+    // chaves iguais a do cabecote: ROOM/CLOUD em cima, SWELL embaixo
+    auto drawLever = [&] (float y, bool up)
+    {
+        const auto area = onPedal (262, y, 76, 76);
+        auto placed = juce::AffineTransform::scale (area.getWidth() / (float) lever.getWidth())
+                          .translated (area.getX(), area.getY());
+        if (up)
+            placed = juce::AffineTransform::verticalFlip ((float) lever.getHeight()).followedBy (placed);
+        g.drawImageTransformed (lever, placed);
+    };
+    drawLever (212, cloud);
+    drawLever (362, swell);
+    text ("SWELL", onPedal (240, 438, 120, 26), 22, cream.withAlpha (swell ? 1.0f : 0.45f));
+    text ("RISE", onPedal (240, 122, 120, 24), 22, cream.withAlpha (swell ? 1.0f : 0.45f));
     text ("CLOUD", onPedal (240, 180, 120, 26), 22, cream.withAlpha (cloud ? 1.0f : 0.45f));
     text ("ROOM", onPedal (240, 296, 120, 26), 22, cream.withAlpha (cloud ? 0.45f : 1.0f));
 
@@ -114,5 +125,6 @@ void ReverbPanel::mouseDown (const juce::MouseEvent& e)
 {
     if (onPedal (235, 637, 130, 130).contains (e.position))      toggle ("reverbOn");
     else if (onPedal (240, 180, 120, 142).contains (e.position)) toggle ("reverbType");
+    else if (onPedal (240, 355, 120, 112).contains (e.position)) toggle ("reverbSwell");
     repaint();
 }

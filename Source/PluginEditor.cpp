@@ -400,7 +400,7 @@ void CoroaAmpEditor::refresh()
         captureName,
         processor.getCabChoice().isEmpty() ? "simples" : "IR",
         juce::String (juce::roundToInt (processor.currentDelayMs.load())) + " ms",
-        juce::String (on ("reverbType") ? "Cloud " : "Room ")
+        juce::String (on ("reverbSwell") ? "Swell + " : "") + (on ("reverbType") ? "Cloud " : "Room ")
             + juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("reverbMix")->load())) + "%" };
     for (size_t i = 0; i < 6; ++i)
     {

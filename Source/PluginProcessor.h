@@ -3,6 +3,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "CloudReverb.h"
 #include "NamSlot.h"
+#include "Swell.h"
 
 class CoroaAmpProcessor final : public juce::AudioProcessor
 {
@@ -99,13 +100,14 @@ private:
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayLine; // 2 canais
     juce::dsp::Reverb reverb;
     CloudReverb cloud;
+    Swell swell;
     juce::dsp::Limiter<float> limiter;
 
     juce::SmoothedValue<float> inGain, outGain, driveAmount, delayMixS, delaySamples, levelGain;
     float gateEnv = 0.0f, gateGain = 1.0f;
     std::array<float, 2> delayDamp {};
     int activeInput = 0;
-    juce::AudioBuffer<float> mono, echo, cabDry;
+    juce::AudioBuffer<float> mono, echo, cabDry, swellGain;
     double currentSampleRate = 48000.0;
     int maxBlockSize = 512;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CoroaAmpProcessor)

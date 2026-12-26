@@ -11,7 +11,8 @@ namespace
 const char* const sceneIds[] = { "inputGain", "drive", "driveTone", "driveLevel", "ampGain", "bass", "mid",
     "treble", "presence", "delayMix", "delayFeedback", "delayTone", "delaySync", "delayDiv", "delayPing",
     "reverbMix", "reverbSize", "reverbTone", "outputGain", "driveOn", "delayOn", "reverbOn", "cabOn", "ampOn", "cabMix",
-    "reverbType", "reverbShimmer" };
+    "reverbType", "reverbShimmer",
+    "reverbSwell", "swellTime" };
 
 struct FactoryScene { float input, drive, bass, mid, treble, presence, delay, reverb, output; };
 constexpr FactoryScene factory[] = {
@@ -69,6 +70,11 @@ void CoroaAmpProcessor::ensureScenes()
             {
                 scene.setProperty ("reverbType", i == 3 ? 1.0f : 0.0f, nullptr);
                 scene.setProperty ("reverbShimmer", 30.0f, nullptr);
+            }
+            if (! scene.hasProperty ("reverbSwell"))
+            {
+                scene.setProperty ("reverbSwell", 0.0f, nullptr);
+                scene.setProperty ("swellTime", 700.0f, nullptr);
             }
         }
         return;
@@ -347,6 +353,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { "reverbType", 1 }, "Reverb Type", juce::StringArray { "Room", "Cloud" }, 0));
     knob ("reverbShimmer", "Reverb Shimmer", 0.0f, 100.0f, 30.0f);
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "reverbSwell", 1 }, "Swell", false));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "swellTime", 1 }, "Swell Time",
+        juce::NormalisableRange<float> (100.0f, 3000.0f, 10.0f, 0.6f), 700.0f));
     return { params.begin(), params.end() };
 }
 
@@ -358,6 +369,8 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     mono.setSize (1, maxBlockSize);
     echo.setSize (2, maxBlockSize);
     cabDry.setSize (1, maxBlockSize);
+    swellGain.setSize (1, maxBlockSize);
+    swell.prepare (sampleRate);
 
     const juce::dsp::ProcessSpec monoSpec { sampleRate, (juce::uint32) maxBlockSize, 1 };
     const juce::dsp::ProcessSpec stereoSpec { sampleRate, (juce::uint32) maxBlockSize, 2 };
@@ -524,6 +537,10 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
         x[i] *= gateGain * inGain.getNextValue();
     }
 
+    // o swell escuta a guitarra limpa; o ganho entra antes do delay e do reverb
+    swell.process (x, swellGain.getWritePointer (0), num,
+                   param ("reverbOn") > 0.5f && param ("reverbSwell") > 0.5f, param ("swellTime"));
+
     // ---------- drive com oversampling 4x ----------
     float* channels[] = { x };
     juce::dsp::AudioBlock<float> block (channels, 1, (size_t) num);
@@ -592,6 +609,8 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
     // ---------- EQ ----------
     for (int i = 0; i < num; ++i)
         x[i] = presenceF.processSample (trebleF.processSample (midF.processSample (bassF.processSample (x[i]))));
+
+    juce::FloatVectorOperations::multiply (x, swellGain.getReadPointer (0), num);
 
     // ---------- delay (repeticoes vao escurecendo) ----------
     delayMixS.setTargetValue (param ("delayOn") > 0.5f ? param ("delayMix") / 100.0f * 0.6f : 0.0f);

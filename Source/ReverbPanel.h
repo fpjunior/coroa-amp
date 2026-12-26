@@ -18,7 +18,7 @@ private:
 
     CoroaAmpProcessor& processor;
     juce::Image image, lever;
-    juce::Slider mix, decay, tone, shimmer;
+    juce::Slider mix, decay, tone, shimmer, rise;
     using Att = juce::AudioProcessorValueTreeState::SliderAttachment;
-    std::unique_ptr<Att> mixA, decayA, toneA, shimmerA;
+    std::unique_ptr<Att> mixA, decayA, toneA, shimmerA, riseA;
 };

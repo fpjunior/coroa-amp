@@ -67,6 +67,10 @@ Clique em **DRIVE** (DRIVE, TONE, LEVEL) ou **REVERB** (MIX, DECAY, TONE, SHIMME
 No reverb, a chave escolhe **ROOM** (sala curta) ou **CLOUD** (ambiência longa e modulada, para worship).
 SHIMMER soma uma oitava acima na cauda e só funciona no CLOUD. No CLOUD a cauda termina sozinha
 ao desligar o pedal ou trocar de cena. A cena **AMBIENTE** já usa o CLOUD.
+A chave **SWELL** corta o ataque: a cada palhetada o volume sai do zero e sobe, como um pedal de volume.
+O knob **RISE** define o tempo de subida (0,1 a 3 s). Só funciona com o pedal de reverb ligado. Deixe um
+instante entre as notas; em ligados (hammer-on) o volume não reinicia.
+
 Sugestão de pad: MIX 55, DECAY 75, TONE 50, SHIMMER 35, com o delay em 1/8 pontuada.
 O **GAIN** do amp agora e separado do drive: ajusta o volume que entra na captura.
 
