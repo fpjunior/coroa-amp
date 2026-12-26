@@ -10,7 +10,8 @@ namespace
 // Parametros que cada cena guarda (o tempo do delay e global).
 const char* const sceneIds[] = { "inputGain", "drive", "driveTone", "driveLevel", "ampGain", "bass", "mid",
     "treble", "presence", "delayMix", "delayFeedback", "delayTone", "delaySync", "delayDiv", "delayPing",
-    "reverbMix", "reverbSize", "reverbTone", "outputGain", "driveOn", "delayOn", "reverbOn", "cabOn", "ampOn", "cabMix" };
+    "reverbMix", "reverbSize", "reverbTone", "outputGain", "driveOn", "delayOn", "reverbOn", "cabOn", "ampOn", "cabMix",
+    "reverbType", "reverbShimmer" };
 
 struct FactoryScene { float input, drive, bass, mid, treble, presence, delay, reverb, output; };
 constexpr FactoryScene factory[] = {
@@ -57,8 +58,21 @@ CoroaAmpProcessor::CoroaAmpProcessor()
 // Cria as cenas de fabrica quando o estado (novo ou antigo) nao tem cenas.
 void CoroaAmpProcessor::ensureScenes()
 {
-    if (apvts.state.getChildWithName ("SCENES").isValid())
+    auto existing = apvts.state.getChildWithName ("SCENES");
+    if (existing.isValid())
+    {
+        // cenas salvas antes do reverb cloud: a AMBIENTE passa a usar o cloud
+        for (int i = 0; i < existing.getNumChildren(); ++i)
+        {
+            auto scene = existing.getChild (i);
+            if (! scene.hasProperty ("reverbType"))
+            {
+                scene.setProperty ("reverbType", i == 3 ? 1.0f : 0.0f, nullptr);
+                scene.setProperty ("reverbShimmer", 30.0f, nullptr);
+            }
+        }
         return;
+    }
     juce::ValueTree scenes ("SCENES");
     for (const auto& f : factory)
     {
@@ -74,6 +88,11 @@ void CoroaAmpProcessor::ensureScenes()
             { "cabOn", nam.includesCab() ? 0.0f : 1.0f } };
         for (const auto& v : values)
             scene.setProperty (v.first, v.second, nullptr);
+        if (&f == &factory[3]) // AMBIENTE: cloud longo para worship
+        {
+            scene.setProperty ("reverbType", 1.0f, nullptr);
+            scene.setProperty ("reverbSize", 65.0f, nullptr);
+        }
         scenes.appendChild (scene, nullptr);
     }
     apvts.state.appendChild (scenes, nullptr);
@@ -325,6 +344,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
     knob ("driveLevel", "Drive Level", -12.0f, 12.0f, 0.0f);
     knob ("reverbSize", "Reverb Size", 0.0f, 100.0f, 50.0f);
     knob ("reverbTone", "Reverb Tone", 0.0f, 100.0f, 55.0f);
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "reverbType", 1 }, "Reverb Type", juce::StringArray { "Room", "Cloud" }, 0));
+    knob ("reverbShimmer", "Reverb Shimmer", 0.0f, 100.0f, 30.0f);
     return { params.begin(), params.end() };
 }
 
@@ -373,6 +395,7 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     delayLine.reset();
     reverb.prepare (stereoSpec);
     reverb.reset();
+    cloud.prepare (sampleRate);
     limiter.prepare (stereoSpec);
     limiter.setThreshold (-1.0f);
     limiter.setRelease (80.0f);
@@ -606,7 +629,8 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
     rv.roomSize = 0.45f + param ("reverbSize") / 100.0f * 0.5f;
     rv.damping  = 1.0f - param ("reverbTone") / 100.0f;
     rv.width    = 1.0f;
-    rv.wetLevel = mix * 0.35f;
+    const bool useCloud = param ("reverbType") > 0.5f;
+    rv.wetLevel = useCloud ? 0.0f : mix * 0.35f;
     rv.dryLevel = 0.5f; // juce::Reverb multiplica o dry por 2
     reverb.setParameters (rv);
 
@@ -614,6 +638,9 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
                    .getSubBlock ((size_t) start, (size_t) num);
     juce::dsp::ProcessContextReplacing<float> ctx (out);
     reverb.process (ctx);
+    cloud.process (out.getChannelPointer (0), outs > 1 ? out.getChannelPointer (1) : nullptr, num,
+                   useCloud && param ("reverbOn") > 0.5f, param ("reverbMix") / 100.0f,
+                   param ("reverbSize") / 100.0f, param ("reverbTone") / 100.0f, param ("reverbShimmer") / 100.0f);
 
     outGain.setTargetValue (juce::Decibels::decibelsToGain (param ("outputGain")));
     for (int i = 0; i < num; ++i)

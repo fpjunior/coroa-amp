@@ -46,6 +46,7 @@ target_sources(CoroaAmp PRIVATE
     Source/DelayPanel.cpp
     Source/NamSlot.cpp
     Source/PedalPanel.cpp
+    Source/ReverbPanel.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
 

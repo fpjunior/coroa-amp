@@ -62,7 +62,12 @@ MIX, TONE, FEEDBACK e TIME; **TAP TEMPO** no footswitch direito; **SYNC** usa o 
 (no app sozinho, o do tap) e o TIME passa a escolher a figura; **PING PONG** alterna os lados.
 
 ## Telas de drive e reverb
-Clique em **DRIVE** (DRIVE, TONE, LEVEL) ou **REVERB** (MIX, SIZE, TONE); o footswitch liga/desliga.
+Clique em **DRIVE** (DRIVE, TONE, LEVEL) ou **REVERB** (MIX, DECAY, TONE, SHIMMER); o footswitch liga/desliga.
+
+No reverb, a chave escolhe **ROOM** (sala curta) ou **CLOUD** (ambiência longa e modulada, para worship).
+SHIMMER soma uma oitava acima na cauda e só funciona no CLOUD. No CLOUD a cauda termina sozinha
+ao desligar o pedal ou trocar de cena. A cena **AMBIENTE** já usa o CLOUD.
+Sugestão de pad: MIX 55, DECAY 75, TONE 50, SHIMMER 35, com o delay em 1/8 pontuada.
 O **GAIN** do amp agora e separado do drive: ajusta o volume que entra na captura.
 
 ## Presets, cenas e afinador

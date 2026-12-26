@@ -16,7 +16,6 @@ PedalPanel::PedalPanel (CoroaAmpProcessor& p, const juce::Image& art, const juce
         s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         s.setPopupDisplayEnabled (true, true, this);
-        s.getProperties().set ("pedal", image.getHeight() > image.getWidth());
         addAndMakeVisible (s);
         attachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
             processor.apvts, info[i].paramId, s);
@@ -41,14 +40,6 @@ juce::Rectangle<float> PedalPanel::onPedal (float x, float y, float w, float h) 
 
 void PedalPanel::resized()
 {
-    if (image.getHeight() > image.getWidth()) // MIX e TONE em cima, SIZE maior no meio
-    {
-        auto at = [this] (float cx, float cy, float d) { return onPedal (cx - d / 2, cy - d / 2, d, d).toNearestInt(); };
-        knobs[0].setBounds (at (162, 150, 164));
-        knobs[1].setBounds (at (300, 320, 200));
-        knobs[2].setBounds (at (438, 150, 164));
-        return;
-    }
     auto strip = onPedal (90, 268, 618, 140).toNearestInt();
     const int column = strip.getWidth() / 3;
     for (auto& knob : knobs)
@@ -71,26 +62,6 @@ void PedalPanel::paint (juce::Graphics& g)
         g.setFont (juce::FontOptions (height * s, juce::Font::bold));
         g.drawText (t, area, juce::Justification::centred, false);
     };
-    if (image.getHeight() > image.getWidth())
-    {
-        text (info[0].name, onPedal (62, 234, 200, 32), 28, cream);
-        text (info[1].name, onPedal (200, 420, 200, 32), 28, cream);
-        text (info[2].name, onPedal (338, 234, 200, 32), 28, cream);
-        text ("COROA", onPedal (100, 478, 400, 34), 30, juce::Colour (0xffe2c8ff));
-        text ("REVERB", onPedal (100, 510, 400, 72), 68, cream);
-
-        const bool lit = processor.apvts.getRawParameterValue (onId)->load() > 0.5f;
-        const auto lamp = onPedal (287, 600, 26, 26);
-        const juce::Colour glow (0xffff5a3c);
-        if (lit)
-        {
-            g.setColour (glow.withAlpha (0.35f));
-            g.fillEllipse (lamp.expanded (10 * s));
-        }
-        g.setColour (lit ? glow : juce::Colour (0xff3a1a14));
-        g.fillEllipse (lamp);
-        return;
-    }
     for (int i = 0; i < 3; ++i)
         text (info[(size_t) i].name, onPedal (90 + 206.0f * (float) i, 271, 206, 30), 25, ink);
     text (title, onPedal (280, 466, 235, 82), 32, ink);
@@ -110,7 +81,7 @@ void PedalPanel::paint (juce::Graphics& g)
 
 void PedalPanel::mouseDown (const juce::MouseEvent& e)
 {
-    const auto button = image.getHeight() > image.getWidth() ? onPedal (235, 637, 130, 130) : onPedal (335, 555, 125, 125);
+    const auto button = onPedal (335, 555, 125, 125);
     if (! button.contains (e.position))
         return;
     if (auto* param = processor.apvts.getParameter (onId))

@@ -2,6 +2,7 @@
 #include "ArtData.h"
 #include "DelayPanel.h"
 #include "PedalPanel.h"
+#include "ReverbPanel.h"
 
 namespace
 {
@@ -60,6 +61,11 @@ struct ChainTile final : juce::Component
     bool canToggle = true, on = true, selected = false;
     std::function<void()> onOpen, onToggle;
 
+    // knobs desenhados sobre a miniatura (posicao em pixels da imagem original)
+    struct Dot { float x, y, size; const juce::RangedAudioParameter* param; };
+    std::vector<Dot> dots;
+    juce::Image dotImage;
+
     juce::Rectangle<int> box() const { return getLocalBounds().withTrimmedBottom (34).reduced (3); }
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -81,7 +87,21 @@ struct ChainTile final : juce::Component
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
         g.setOpacity (on ? 1.0f : 0.35f);
         if (image.isValid())
-            g.drawImage (image, b.reduced (10.0f, 9.0f), juce::RectanglePlacement::centred);
+        {
+            const auto placed = juce::RectanglePlacement (juce::RectanglePlacement::centred)
+                                    .getTransformToFit (image.getBounds().toFloat(), b.reduced (10.0f, 9.0f));
+            g.drawImageTransformed (image, placed);
+            for (const auto& d : dots)
+            {
+                auto centre = juce::Point<float> (d.x, d.y).transformedBy (placed);
+                const float size = juce::jmax (7.0f, d.size * placed.mat00);
+                const float angle = juce::MathConstants<float>::pi * (1.2f + 1.6f * d.param->getValue());
+                g.drawImageTransformed (dotImage,
+                    juce::AffineTransform::scale (size / (float) dotImage.getWidth())
+                        .translated (centre.x - size * 0.5f, centre.y - size * 0.5f)
+                        .rotated (angle, centre.x, centre.y));
+            }
+        }
         else // afinador: mostrador desenhado
         {
             const auto c = juce::Point<float> (b.getCentreX(), b.getBottom() - 18.0f);
@@ -182,7 +202,8 @@ struct CoroaAmpEditor::Impl
     std::unique_ptr<juce::AlertWindow> nameWindow;
 
     std::unique_ptr<DelayPanel> delayPanel;
-    std::unique_ptr<PedalPanel> drivePanel, reverbPanel;
+    std::unique_ptr<PedalPanel> drivePanel;
+    std::unique_ptr<ReverbPanel> reverbPanel;
     std::array<ChainTile, 6> tiles; // mesma ordem do enum View
     std::array<Card, CoroaAmpProcessor::numScenes> scenes;
     Card tapCard, tunerCard;
@@ -254,9 +275,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     impl->drivePanel = std::make_unique<PedalPanel> (processor, art (ArtData::pedal_drive_png, ArtData::pedal_drive_pngSize),
         "COROA DRIVE", "driveOn",
         std::array<PedalPanel::Knob, 3> { { { "drive", "DRIVE" }, { "driveTone", "TONE" }, { "driveLevel", "LEVEL" } } });
-    impl->reverbPanel = std::make_unique<PedalPanel> (processor, art (ArtData::pedal_reverb_png, ArtData::pedal_reverb_pngSize),
-        "COROA VERB", "reverbOn",
-        std::array<PedalPanel::Knob, 3> { { { "reverbMix", "MIX" }, { "reverbSize", "SIZE" }, { "reverbTone", "TONE" } } });
+    impl->reverbPanel = std::make_unique<ReverbPanel> (processor);
     addChildComponent (*impl->delayPanel);
     addChildComponent (*impl->drivePanel);
     addChildComponent (*impl->reverbPanel);
@@ -278,6 +297,26 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
         };
         addAndMakeVisible (t);
     }
+    auto dot = [this] (size_t tile, float x, float y, float size, const char* id, bool pedal)
+    {
+        auto& t = impl->tiles[tile];
+        t.dotImage = pedal ? impl->lnf.pedalKnob : impl->lnf.knobImage;
+        t.dots.push_back ({ x, y, size, processor.apvts.getParameter (id) });
+    };
+    const char* driveIds[] = { "drive", "driveTone", "driveLevel" };
+    for (int i = 0; i < 3; ++i)
+        dot (1, 193.0f + 206.0f * (float) i, 352.0f, 130.0f, driveIds[i], false);
+    const char* ampIds[] = { "ampGain", "bass", "mid", "treble", "presence", "outputGain" };
+    for (int i = 0; i < 6; ++i)
+        dot (2, 225.0f + 90.0f * (float) i, 140.0f, 76.0f, ampIds[i], false);
+    dot (4, 162, 142, 150, "delayTime", true);
+    dot (4, 438, 142, 150, "delayFeedback", true);
+    dot (4, 162, 372, 150, "delayMix", true);
+    dot (4, 438, 372, 150, "delayTone", true);
+    dot (5, 162, 142, 150, "reverbMix", true);
+    dot (5, 438, 142, 150, "reverbSize", true);
+    dot (5, 162, 372, 150, "reverbTone", true);
+    dot (5, 438, 372, 150, "reverbShimmer", true);
 
     for (int i = 0; i < CoroaAmpProcessor::numScenes; ++i)
     {
@@ -361,7 +400,8 @@ void CoroaAmpEditor::refresh()
         captureName,
         processor.getCabChoice().isEmpty() ? "simples" : "IR",
         juce::String (juce::roundToInt (processor.currentDelayMs.load())) + " ms",
-        juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("reverbMix")->load())) + "%" };
+        juce::String (on ("reverbType") ? "Cloud " : "Room ")
+            + juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("reverbMix")->load())) + "%" };
     for (size_t i = 0; i < 6; ++i)
     {
         auto& t = impl->tiles[i];

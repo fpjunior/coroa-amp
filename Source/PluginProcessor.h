@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
+#include "CloudReverb.h"
 #include "NamSlot.h"
 
 class CoroaAmpProcessor final : public juce::AudioProcessor
@@ -21,7 +22,7 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 6.0; }
+    double getTailLengthSeconds() const override { return 20.0; }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -97,6 +98,7 @@ private:
     juce::dsp::IIR::Filter<float> bassF, midF, trebleF, presenceF;
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayLine; // 2 canais
     juce::dsp::Reverb reverb;
+    CloudReverb cloud;
     juce::dsp::Limiter<float> limiter;
 
     juce::SmoothedValue<float> inGain, outGain, driveAmount, delayMixS, delaySamples, levelGain;
