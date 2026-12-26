@@ -30,3 +30,15 @@ Identidade propria verde escuro/dourado; nao copiar arte de plugins comerciais.
 - ~~IR de caixa como bloco CAB~~ FEITO (nam-e-ir + merge main 26/12/2026): convolucao latencia zero, IR embutido/carregavel .wav, caixa embutida por filtros, CAB MIX da main. Proximo: IR real capturado/licenciado.
 - Captura neural NAM dos timbres do Fernando como bloco AMP alternativo.
 - Presets salvos pelo usuario e tap tempo do delay.
+
+## Próximo: modo de economia de processamento (pedido em 26/12/2026)
+
+Um botão para o usuário aliviar o computador quando sentir peso, sem perder os timbres.
+
+- Sem mudar o som: não processar drive, delay e reverb quando estiverem desligados (hoje alguns
+  continuam rodando), sem cortar caudas que ainda soam.
+- Interface leve: menos atualizações por segundo, sem piscar TAP/LEDs, medidores opcionais, visual
+  simples sem imagens nos pedais e na cadeia.
+- Com troca pequena de qualidade, opcional: drive com 2x de oversampling em vez de 4x; Cloud sem
+  shimmer ou com menos linhas; capturas NAM mais leves.
+- Antes de decidir: medir o custo de cada bloco no Mac (a captura NAM deve ser o mais pesado).

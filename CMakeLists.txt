@@ -40,6 +40,7 @@ juce_add_plugin(CoroaAmp
     PLUGIN_MANUFACTURER_CODE Kral
     PLUGIN_CODE CoAm
     FORMATS ${COROA_FORMATS}
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/img/icone.png" # icone do app
     PRODUCT_NAME "Coroa Amp")
 
 target_sources(CoroaAmp PRIVATE
