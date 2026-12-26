@@ -661,6 +661,20 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     {
         const auto amp = fit (mainArea, 1040.0f, 479.0f);
         g.drawImage (impl->amp, amp);
+        if (processor.apvts.getRawParameterValue ("ampOn")->load() < 0.5f) // apaga a luz piloto
+        {
+            const auto halo = onAmp (amp, 735.0f, 137.0f, 40.0f, 30.0f).toFloat(); // reflexo no metal
+            const juce::Colour metal (0xffb59965);
+            juce::ColourGradient fade (metal.withAlpha (0.9f), halo.getCentreX(), halo.getCentreY(),
+                                       metal.withAlpha (0.0f), halo.getRight(), halo.getCentreY(), true);
+            g.setGradientFill (fade);
+            g.fillEllipse (halo);
+            const auto lens = onAmp (amp, 755.0f - 15.0f, 127.0f - 15.0f, 30.0f, 30.0f).toFloat();
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff6a3a24), lens.getX() + lens.getWidth() * 0.35f,
+                                                     lens.getY() + lens.getHeight() * 0.3f,
+                                                     juce::Colour (0xff1d0e08), lens.getRight(), lens.getBottom(), true));
+            g.fillEllipse (lens);
+        }
     }
     else if (view == View::cab)
     {
