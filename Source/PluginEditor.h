@@ -38,6 +38,6 @@ private:
     std::unique_ptr<Impl> impl;
     int currentScene = 0;
 
-    juce::Rectangle<int> headerArea, chainArea, ampArea, scenesArea;
+    juce::Rectangle<int> headerArea, chainArea, ampArea, irArea, scenesArea;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CoroaAmpEditor)
 };

@@ -50,6 +50,7 @@ target_compile_definitions(CoroaAmp PUBLIC
 
 target_link_libraries(CoroaAmp PRIVATE
     juce::juce_audio_utils
+    juce::juce_audio_formats
     juce::juce_dsp
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags

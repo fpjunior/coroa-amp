@@ -1,5 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
+#include <juce_audio_formats/juce_audio_formats.h>
 
 class CoroaAmpProcessor final : public juce::AudioProcessor
 {
@@ -30,6 +32,12 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    // Bloco CAB: carrega IR .wav do usuario ou volta ao IR sintetico padrao.
+    // Retorna false (mantendo o IR atual) se o arquivo nao for audio legivel.
+    bool loadCabIRFile (const juce::File& file);
+    void resetCabIRToSynthetic();
+    juce::String getCabIRName() const { return cabIRName; }
+
     juce::AudioProcessorValueTreeState apvts;
     std::atomic<float> inputLevel { 0.0f };  // pico de entrada p/ medidor
     std::atomic<float> outputLevel { 0.0f }; // pico de saida p/ medidor
@@ -41,5 +49,12 @@ private:
     std::array<std::vector<float>, 2> delayBuffers; // um por canal, sem misturar L/R
     std::array<size_t, 2> delayWrite { 0, 0 };
     double currentSampleRate = 44100.0;
+    // Convolucao do CAB: latencia zero (algoritmo particionado padrao do JUCE).
+    juce::dsp::Convolution cabConvolution;
+    juce::AudioBuffer<float> cabDryBuffer; // pre-alocado em prepareToPlay
+    juce::String cabIRPath;                // vazio = IR sintetico padrao
+    juce::String cabIRName { "sintetico (padrao)" };
+    void loadCurrentCabIR();               // (re)carrega a fonte atual do IR
+    static juce::AudioBuffer<float> makeSyntheticCabIR (double sampleRate);
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CoroaAmpProcessor)
 };

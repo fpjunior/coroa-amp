@@ -46,3 +46,28 @@ que a gente resolve junto.
 - **Amplificador** (centro): GAIN, BASS, MID, TREBLE, PRESENCE e MASTER nos knobs do painel; arraste na vertical. DELAY e REVERB ficam nos knobs das laterais; INPUT no canto superior direito.
 - **Cenas A-E** (embaixo): CLEAN, CRUNCH, DRIVE, AMBIENTE e SOLO aplicam o timbre completo com um clique.
 - Medidores IN/OUT no topo: se o IN nao mexer, o sinal nao esta chegando ao plugin.
+
+## Bloco CAB (IR de caixa) e latencia
+
+Sem caixa, guitarra direta soa "abelha em lata" (fizz). O bloco **CAB** na
+cadeia de sinal e a caixa: clique nele para ligar/desligar e compare. O
+**CAB MIX** (lateral esquerda) mistura o som com/sem caixa; 100 = so caixa.
+
+O IR padrao e **sintetico** (gerado em codigo, curva tipica de caixa de
+guitarra) — placeholder honesto, nao e captura de caixa real. Para usar um
+IR de verdade: botao **Carregar IR (.wav)** embaixo do amplificador e
+escolha um arquivo .wav mono ou estereo (o nome aparece ao lado; o caminho
+fica salvo na sessao). **IR sintetico** volta ao padrao. Depois da para
+capturar o IR da sua propria caixa/pedaleira e carregar do mesmo jeito.
+
+### Latencia (atraso ao tocar)
+
+O plugin em si nao adiciona latencia (a convolucao do CAB e de latencia
+zero); o atraso vem do buffer e da interface. Para tocar com o minimo:
+
+1. **Options → Audio/MIDI Settings**: buffer **64** (ou **32**, se nao
+   estalar) e sample rate **48000 Hz**.
+2. Na Scarlett Solo, **Direct Monitor desligado** — ligado, voce ouve a
+   guitarra seca junto com a processada (parece eco/atraso).
+3. Fone **com fio** na interface (Bluetooth adiciona muito atraso).
+4. Feche apps pesados durante o teste.

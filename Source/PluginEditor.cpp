@@ -158,11 +158,15 @@ struct SceneButton final : juce::Component
 struct CoroaAmpEditor::Impl
 {
     CoroaLookAndFeel lnf;
-    juce::Slider input, gain, bass, mid, treble, presence, master, delay, reverb;
-    juce::Label inputL, gainL, bassL, midL, trebleL, presenceL, masterL, delayL, reverbL;
+    juce::Slider input, gain, bass, mid, treble, presence, master, delay, reverb, cabMix;
+    juce::Label inputL, gainL, bassL, midL, trebleL, presenceL, masterL, delayL, reverbL, cabMixL;
     using Att = juce::AudioProcessorValueTreeState::SliderAttachment;
-    std::unique_ptr<Att> inputA, gainA, bassA, midA, trebleA, presenceA, masterA, delayA, reverbA;
-    ChainBlock inBlock, driveBlock, ampBlock, delayBlock, reverbBlock, outBlock;
+    std::unique_ptr<Att> inputA, gainA, bassA, midA, trebleA, presenceA, masterA, delayA, reverbA, cabMixA;
+    ChainBlock inBlock, driveBlock, ampBlock, cabBlock, delayBlock, reverbBlock, outBlock;
+    juce::TextButton loadIRButton { "Carregar IR (.wav)" };
+    juce::TextButton resetIRButton { "IR sintetico" };
+    juce::Label irNameLabel;
+    std::unique_ptr<juce::FileChooser> irChooser;
     SceneButton sceneButtons[5];
 };
 
@@ -195,6 +199,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     impl->masterA   = setupKnob (impl->master,   impl->masterL,   "MASTER",   "outputGain");
     impl->delayA    = setupKnob (impl->delay,    impl->delayL,    "DELAY",    "delayMix");
     impl->reverbA   = setupKnob (impl->reverb,   impl->reverbL,   "REVERB",   "reverbMix");
+    impl->cabMixA   = setupKnob (impl->cabMix,   impl->cabMixL,   "CAB MIX",  "cabMix");
 
     auto setupBlock = [this] (ChainBlock& b, const char* name, juce::Colour body,
                               bool toggleable, const char* paramId)
@@ -209,9 +214,42 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     setupBlock (impl->inBlock,     "IN",     juce::Colour (0xff274435), false, nullptr);
     setupBlock (impl->driveBlock,  "DRIVE",  juce::Colour (0xff6e4a1f), true,  "driveOn");
     setupBlock (impl->ampBlock,    "AMP/EQ", juce::Colour (0xff1f4d33), false, nullptr);
+    setupBlock (impl->cabBlock,    "CAB",    juce::Colour (0xff5c3a21), true,  "cabOn");
     setupBlock (impl->delayBlock,  "DELAY",  juce::Colour (0xff274b63), true,  "delayOn");
     setupBlock (impl->reverbBlock, "REVERB", juce::Colour (0xff3d2b57), true,  "reverbOn");
     setupBlock (impl->outBlock,    "OUT",    juce::Colour (0xff274435), false, nullptr);
+
+    // Controles do IR do CAB: carregar .wav proprio ou voltar ao sintetico.
+    auto setupIRButton = [this] (juce::TextButton& b)
+    {
+        b.setColour (juce::TextButton::buttonColourId, panelMid);
+        b.setColour (juce::TextButton::textColourOffId, cream);
+        b.setColour (juce::ComboBox::outlineColourId, goldDim);
+        addAndMakeVisible (b);
+    };
+    setupIRButton (impl->loadIRButton);
+    setupIRButton (impl->resetIRButton);
+    impl->irNameLabel.setColour (juce::Label::textColourId, cream.withAlpha (0.85f));
+    impl->irNameLabel.setFont (juce::FontOptions (13.0f));
+    impl->irNameLabel.setJustificationType (juce::Justification::centredLeft);
+    addAndMakeVisible (impl->irNameLabel);
+
+    impl->loadIRButton.onClick = [this]
+    {
+        impl->irChooser = std::make_unique<juce::FileChooser> (
+            "Escolha um IR de caixa (.wav)", juce::File(), "*.wav");
+        impl->irChooser->launchAsync (
+            juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [this] (const juce::FileChooser& chooser)
+            {
+                const auto file = chooser.getResult();
+                if (file.existsAsFile() && ! processor.loadCabIRFile (file))
+                    impl->irNameLabel.setText ("IR: arquivo invalido, mantido o anterior",
+                                               juce::dontSendNotification);
+                repaint();
+            });
+    };
+    impl->resetIRButton.onClick = [this] { processor.resetCabIRToSynthetic(); repaint(); };
 
     for (int i = 0; i < 5; ++i)
     {
@@ -261,6 +299,8 @@ void CoroaAmpEditor::applyScene (int index)
     setParam ("delayMix", s.delay);
     setParam ("reverbMix", s.reverb);
     setParam ("outputGain", s.output);
+    setParam ("cabOn", 1.0f);
+    setParam ("cabMix", 100.0f);
     setParam ("driveOn", 1.0f);
     setParam ("delayOn", 1.0f);
     setParam ("reverbOn", 1.0f);
@@ -273,24 +313,33 @@ void CoroaAmpEditor::resized()
     headerArea = area.removeFromTop (64);
     chainArea  = area.removeFromTop (132);
     scenesArea = area.removeFromBottom (104);
+    irArea     = area.removeFromBottom (38);
     ampArea    = area;
+
+    // faixa do IR: botao carregar + nome atual + voltar ao sintetico
+    auto irRow = irArea.reduced (28, 5);
+    impl->loadIRButton.setBounds (irRow.removeFromLeft (170));
+    irRow.removeFromLeft (10);
+    impl->resetIRButton.setBounds (irRow.removeFromRight (130));
+    irRow.removeFromRight (10);
+    impl->irNameLabel.setBounds (irRow);
 
     // INPUT pequeno no topo, a direita dos medidores
     auto headerRight = headerArea.withTrimmedLeft (headerArea.getWidth() - 92).reduced (6, 2);
     impl->inputL.setBounds (headerRight.removeFromBottom (16));
     impl->input.setBounds (headerRight);
 
-    // cadeia: 6 blocos com setas entre eles (setas desenhadas no paint)
+    // cadeia: 7 blocos com setas entre eles (setas desenhadas no paint)
     auto chain = chainArea.reduced (28, 26);
-    const int blockW = juce::jmin (132, (chain.getWidth() - 5 * 34) / 6);
-    const int totalW = blockW * 6 + 5 * 34;
+    const int blockW = juce::jmin (124, (chain.getWidth() - 6 * 30) / 7);
+    const int totalW = blockW * 7 + 6 * 30;
     chain = chain.withSizeKeepingCentre (totalW, chain.getHeight());
-    ChainBlock* blocks[6] = { &impl->inBlock, &impl->driveBlock, &impl->ampBlock,
+    ChainBlock* blocks[7] = { &impl->inBlock, &impl->driveBlock, &impl->ampBlock, &impl->cabBlock,
                               &impl->delayBlock, &impl->reverbBlock, &impl->outBlock };
     for (auto* b : blocks)
     {
         b->setBounds (chain.removeFromLeft (blockW));
-        chain.removeFromLeft (34);
+        chain.removeFromLeft (30);
     }
 
     // knobs do painel do amp: GAIN BASS MID TREBLE PRESENCE MASTER
@@ -310,10 +359,13 @@ void CoroaAmpEditor::resized()
         knobs[i]->setBounds (col.withSizeKeepingCentre (juce::jmin (col.getWidth(), 76), 70));
     }
 
-    // DELAY/REVERB: knobs pequenos nas laterais do amp
-    auto sideL = ampArea.withWidth (104).withSizeKeepingCentre (104, 110);
-    impl->delayL.setBounds (sideL.removeFromTop (16));
-    impl->delay.setBounds (sideL.withSizeKeepingCentre (76, 76));
+    // Laterais do amp: DELAY + CAB MIX a esquerda, REVERB a direita
+    auto sideL = ampArea.withWidth (104).withSizeKeepingCentre (104, 220);
+    auto delayBox = sideL.removeFromTop (110);
+    impl->delayL.setBounds (delayBox.removeFromTop (16));
+    impl->delay.setBounds (delayBox.withSizeKeepingCentre (76, 76));
+    impl->cabMixL.setBounds (sideL.removeFromTop (16));
+    impl->cabMix.setBounds (sideL.withSizeKeepingCentre (76, 76));
     auto sideR = ampArea.withTrimmedLeft (ampArea.getWidth() - 104).withSizeKeepingCentre (104, 110);
     impl->reverbL.setBounds (sideR.removeFromTop (16));
     impl->reverb.setBounds (sideR.withSizeKeepingCentre (76, 76));
@@ -329,6 +381,8 @@ void CoroaAmpEditor::resized()
 void CoroaAmpEditor::paint (juce::Graphics& g)
 {
     // sincroniza LEDs/destaques com os parametros
+    impl->cabBlock.on    = getBoolParam ("cabOn");
+    impl->irNameLabel.setText ("IR: " + processor.getCabIRName(), juce::dontSendNotification);
     impl->driveBlock.on  = getBoolParam ("driveOn");
     impl->delayBlock.on  = getBoolParam ("delayOn");
     impl->reverbBlock.on = getBoolParam ("reverbOn");
@@ -391,10 +445,10 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     g.drawText ("CADEIA DE SINAL  (clique num pedal para ligar/desligar)",
                 chainArea.reduced (28, 4).withHeight (20), juce::Justification::centredLeft, false);
 
-    ChainBlock* blocks[6] = { &impl->inBlock, &impl->driveBlock, &impl->ampBlock,
+    ChainBlock* blocks[7] = { &impl->inBlock, &impl->driveBlock, &impl->ampBlock, &impl->cabBlock,
                               &impl->delayBlock, &impl->reverbBlock, &impl->outBlock };
     g.setColour (goldDim);
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 6; ++i)
     {
         const auto a = blocks[i]->getBounds();
         const auto b = blocks[i + 1]->getBounds();
