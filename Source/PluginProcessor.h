@@ -3,6 +3,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "CloudReverb.h"
 #include "Compressor.h"
+#include "Modulation.h"
 #include "NamSlot.h"
 #include "Swell.h"
 #include "TopBoostAmp.h"
@@ -72,6 +73,12 @@ public:
     juce::Result loadPreset (const juce::File&);
     juce::String getPresetName() const { return apvts.state.getProperty ("presetName").toString(); }
 
+    // Ordem da cadeia (fica no estado: vai no preset). Amp e cab andam juntos.
+    enum Block { compBlock, driveBlock, ampBlock, modBlock, delayBlock, reverbBlock, numBlocks };
+    using Order = std::array<int, numBlocks>;
+    Order getOrder() const;
+    void setOrder (const Order&);
+
     void tap();                    // tap tempo do delay
     float detectPitch() const;     // Hz, ou 0 sem nota clara
     std::atomic<bool> muted { false }, tuning { false };
@@ -80,6 +87,13 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     float param (const char* id) const { return apvts.getRawParameterValue (id)->load(); }
     void processChunk (juce::AudioBuffer<float>&, int start, int num);
+    void makeMono (int num);
+    void makeStereo (int num);
+    void processDrive (int num);
+    void processAmp (int num);
+    void processDelay (int num, bool stereoOut);
+    void processReverb (int num);
+    void loadOrder();
     void updateTone();
     void updateDelayTime();
     void ensureScenes();
@@ -109,13 +123,17 @@ private:
     CloudReverb cloud;
     Swell swell;
     Compressor compressor;
+    Modulation modulation;
+    std::atomic<uint32_t> packedOrder { 0x543210u }; // 4 bits por posicao
+    juce::AudioBuffer<float> work; // sinal que percorre a cadeia
+    bool stereo = false;
     juce::dsp::Limiter<float> limiter;
 
-    juce::SmoothedValue<float> inGain, outGain, driveAmount, delayMixS, delaySamples, levelGain;
+    juce::SmoothedValue<float> inGain, outGain, driveAmount, delayMixS, delaySamples, levelGain, ampGainS;
     float gateEnv = 0.0f, gateGain = 1.0f;
     std::array<float, 2> delayDamp {};
     int activeInput = 0;
-    juce::AudioBuffer<float> mono, echo, cabDry, swellGain;
+    juce::AudioBuffer<float> cabDry, swellGain;
     double currentSampleRate = 48000.0;
     int maxBlockSize = 512;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CoroaAmpProcessor)

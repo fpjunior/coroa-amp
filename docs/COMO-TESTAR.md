@@ -66,6 +66,13 @@ Clique em **COMP** (SUSTAIN, LEVEL, ATTACK, BLEND), **DRIVE** (DRIVE, LEVEL, TON
 (MIX, DECAY, TONE, SHIMMER); o footswitch liga/desliga. O compressor fica antes do drive e vem desligado.
 Para clean de worship: SUSTAIN 50, ATTACK 12, BLEND 80.
 
+**Ordem da cadeia:** arraste um bloco para outra posição, ou abra o bloco e use as setas ao lado de LIGADO.
+AMP e CAB andam juntos; o afinador fica sempre no começo. A ordem é salva no preset. Drive e amp são mono:
+o que estiver antes deles em estéreo (mod, delay, reverb) é somado em mono.
+
+**MOD:** CHORUS, DETUNE, ROTARY (SPEED de lento a rápido) ou TREMOLO; knobs RATE, DEPTH e MIX.
+Vem desligado.
+
 No reverb, a chave escolhe **ROOM** (sala curta) ou **CLOUD** (ambiência longa e modulada, para worship).
 SHIMMER soma uma oitava acima na cauda e só funciona no CLOUD. No CLOUD a cauda termina sozinha
 ao desligar o pedal ou trocar de cena. A cena **AMBIENTE** já usa o CLOUD.

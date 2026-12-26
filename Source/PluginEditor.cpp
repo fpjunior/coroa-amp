@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "ArtData.h"
 #include "DelayPanel.h"
+#include "ModPanel.h"
 #include "PedalPanel.h"
 #include "ReverbPanel.h"
 
@@ -60,6 +61,9 @@ struct ChainTile final : juce::Component
     juce::Image image;
     bool canToggle = true, on = true, selected = false;
     std::function<void()> onOpen, onToggle;
+    std::function<void (int)> onDrop; // arrastado e solto: centro em x no editor
+    bool dragging = false;
+    int homeX = 0;
 
     // knobs desenhados sobre a miniatura (posicao em pixels da imagem original)
     struct Dot { float x, y, size; const juce::RangedAudioParameter* param; };
@@ -68,9 +72,30 @@ struct ChainTile final : juce::Component
 
     juce::Rectangle<int> box() const { return getLocalBounds().withTrimmedBottom (34).reduced (3); }
 
-    void mouseDown (const juce::MouseEvent& e) override
+    void mouseDown (const juce::MouseEvent&) override
     {
-        if (canToggle && onToggle != nullptr && juce::Rectangle<int> (box().getX(), box().getY(), 26, 26).contains (e.getPosition()))
+        dragging = false;
+        homeX = getX();
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (onDrop == nullptr || (! dragging && std::abs (e.getDistanceFromDragStartX()) < 8))
+            return;
+        if (! dragging)
+            toFront (false);
+        dragging = true;
+        setTopLeftPosition (getX() + e.x - e.getMouseDownX(), getY()); // segue o mouse
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (dragging)
+        {
+            dragging = false;
+            onDrop (getBounds().getCentreX());
+        }
+        else if (canToggle && onToggle != nullptr && juce::Rectangle<int> (box().getX(), box().getY(), 26, 26).contains (e.getMouseDownPosition()))
             onToggle();
         else if (onOpen != nullptr)
             onOpen();
@@ -204,14 +229,37 @@ struct CoroaAmpEditor::Impl
     std::unique_ptr<juce::AlertWindow> nameWindow;
 
     std::unique_ptr<DelayPanel> delayPanel;
+    std::unique_ptr<ModPanel> modPanel;
+    juce::TextButton moveLeft, moveRight;
     std::unique_ptr<PedalPanel> compPanel, drivePanel;
     std::unique_ptr<ReverbPanel> reverbPanel;
-    std::array<ChainTile, 7> tiles; // mesma ordem do enum View
+    std::array<ChainTile, 8> tiles; // indice = View
+    std::array<juce::Rectangle<int>, 8> slots; // posicoes na tela, da esquerda para a direita // mesma ordem do enum View
     std::array<Card, CoroaAmpProcessor::numScenes> scenes;
     Card tapCard, tunerCard;
 };
 
-static const char* const onParams[] = { nullptr, "compOn", "driveOn", "ampOn", "cabOn", "delayOn", "reverbOn" };
+static const char* const onParams[] = { nullptr, "compOn", "driveOn", "ampOn", "cabOn", "modOn", "delayOn", "reverbOn" };
+
+namespace
+{
+// bloco da cadeia de cada tela (afinador: nenhum)
+const int blockOfView[] = { -1, CoroaAmpProcessor::compBlock, CoroaAmpProcessor::driveBlock,
+    CoroaAmpProcessor::ampBlock, CoroaAmpProcessor::ampBlock, CoroaAmpProcessor::modBlock,
+    CoroaAmpProcessor::delayBlock, CoroaAmpProcessor::reverbBlock };
+
+// telas na ordem em que aparecem na cadeia
+std::array<int, 8> chainViews (const CoroaAmpProcessor::Order& order)
+{
+    std::array<int, 8> views { 0 };
+    size_t n = 1;
+    for (int block : order)
+        for (int v = 1; v < 8; ++v)
+            if (blockOfView[v] == block)
+                views[n++] = v;
+    return views;
+}
+}
 
 CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     : AudioProcessorEditor (&p), processor (p), impl (std::make_unique<Impl>())
@@ -278,6 +326,14 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     };
 
     impl->delayPanel = std::make_unique<DelayPanel> (processor);
+    impl->modPanel = std::make_unique<ModPanel> (processor);
+    addChildComponent (*impl->modPanel);
+    impl->moveLeft.setButtonText (juce::String::fromUTF8 ("\xe2\x97\x80"));
+    impl->moveRight.setButtonText (juce::String::fromUTF8 ("\xe2\x96\xb6"));
+    impl->moveLeft.onClick = [this] { moveBlock (-1); };
+    impl->moveRight.onClick = [this] { moveBlock (1); };
+    addAndMakeVisible (impl->moveLeft);
+    addAndMakeVisible (impl->moveRight);
     impl->compPanel = std::make_unique<PedalPanel> (processor, art (ArtData::pedal_comp_png, ArtData::pedal_comp_pngSize),
         "COMP", juce::Colour (0xffffc9c4), "compOn", std::vector<PedalPanel::Knob> {
             { "compSustain", "SUSTAIN", 162, 142 }, { "compLevel", "LEVEL", 438, 142 },
@@ -291,12 +347,12 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     addChildComponent (*impl->drivePanel);
     addChildComponent (*impl->reverbPanel);
 
-    const char* tileNames[] = { "AFINADOR", "COMP", "DRIVE", "AMP", "CAB", "DELAY", "REVERB" };
+    const char* tileNames[] = { "AFINADOR", "COMP", "DRIVE", "AMP", "CAB", "MOD", "DELAY", "REVERB" };
     const juce::Image thumbs[] = { {}, art (ArtData::pedal_comp_png, ArtData::pedal_comp_pngSize),
         art (ArtData::pedal_drive_png, ArtData::pedal_drive_pngSize), impl->amp,
-        impl->cabinet, art (ArtData::pedal_delay_png, ArtData::pedal_delay_pngSize),
+        impl->cabinet, art (ArtData::pedal_mod_png, ArtData::pedal_mod_pngSize), art (ArtData::pedal_delay_png, ArtData::pedal_delay_pngSize),
         art (ArtData::pedal_reverb_png, ArtData::pedal_reverb_pngSize) };
-    for (size_t i = 0; i < 7; ++i)
+    for (size_t i = 0; i < 8; ++i)
     {
         auto& t = impl->tiles[i];
         t.name = tileNames[i];
@@ -307,6 +363,8 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
             if (i == 0) { processor.tuning = ! processor.tuning.load(); showView (View::tuner); }
             else toggle (onParams[i]);
         };
+        if (i > 0)
+            t.onDrop = [this, i] (int x) { dropBlock ((int) i, x); };
         addAndMakeVisible (t);
     }
     auto dot = [this] (size_t tile, float x, float y, float size, const char* id, bool pedal)
@@ -325,14 +383,17 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     const char* ampIds[] = { "ampGain", "bass", "mid", "treble", "presence", "outputGain" };
     for (int i = 0; i < 6; ++i)
         dot (3, 225.0f + 90.0f * (float) i, 140.0f, 76.0f, ampIds[i], false);
-    dot (5, 162, 142, 150, "delayTime", true);
-    dot (5, 438, 142, 150, "delayFeedback", true);
-    dot (5, 162, 372, 150, "delayMix", true);
-    dot (5, 438, 372, 150, "delayTone", true);
-    dot (6, 162, 142, 150, "reverbMix", true);
-    dot (6, 438, 142, 150, "reverbSize", true);
-    dot (6, 162, 372, 150, "reverbTone", true);
-    dot (6, 438, 372, 150, "reverbShimmer", true);
+    dot (6, 162, 142, 150, "delayTime", true);
+    dot (6, 438, 142, 150, "delayFeedback", true);
+    dot (6, 162, 372, 150, "delayMix", true);
+    dot (6, 438, 372, 150, "delayTone", true);
+    dot (5, 162, 142, 150, "modRate", true);
+    dot (5, 438, 142, 150, "modDepth", true);
+    dot (5, 300, 270, 150, "modMix", true);
+    dot (7, 162, 142, 150, "reverbMix", true);
+    dot (7, 438, 142, 150, "reverbSize", true);
+    dot (7, 162, 372, 150, "reverbTone", true);
+    dot (7, 438, 372, 150, "reverbShimmer", true);
 
     for (int i = 0; i < CoroaAmpProcessor::numScenes; ++i)
     {
@@ -381,6 +442,9 @@ void CoroaAmpEditor::showView (View next)
     impl->compPanel->setVisible (view == View::comp);
     impl->drivePanel->setVisible (view == View::drive);
     impl->delayPanel->setVisible (view == View::delay);
+    impl->modPanel->setVisible (view == View::mod);
+    impl->moveLeft.setVisible (view != View::tuner);
+    impl->moveRight.setVisible (view != View::tuner);
     impl->reverbPanel->setVisible (view == View::reverb);
     refresh();
 }
@@ -428,10 +492,11 @@ void CoroaAmpEditor::refresh()
         juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("drive")->load())) + "%",
         captureName,
         processor.getCabChoice().isEmpty() ? "simples" : "IR",
+        processor.apvts.getParameter ("modType")->getCurrentValueAsText(),
         juce::String (juce::roundToInt (processor.currentDelayMs.load())) + " ms",
         juce::String (on ("reverbSwell") ? "Swell + " : "") + (on ("reverbType") ? "Cloud " : "Room ")
             + juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("reverbMix")->load())) + "%" };
-    for (size_t i = 0; i < 7; ++i)
+    for (size_t i = 0; i < 8; ++i)
     {
         auto& t = impl->tiles[i];
         t.on = i == 0 ? tuning : on (onParams[i]);
@@ -488,6 +553,8 @@ void CoroaAmpEditor::refresh()
                              : irs.indexOf (choice.fromFirstOccurrenceOf (":", false, false)) + 2,
                            juce::dontSendNotification);
     }
+    layoutChain(); // a ordem pode mudar (preset ou projeto aberto)
+    repaint (chainArea);
     repaint (headerArea);
     repaint (mainArea);
 }
@@ -617,13 +684,18 @@ void CoroaAmpEditor::resized()
     impl->mute.setBounds (top.removeFromLeft (76));
 
     auto chain = chainArea.reduced (60, 0).withTrimmedTop (24);
-    const int gap = 24, w = juce::jmin (108, (chain.getWidth() - 6 * gap) / 7);
-    chain = chain.withSizeKeepingCentre (w * 7 + gap * 6, chain.getHeight());
-    for (auto& t : impl->tiles)
+    const int gap = 20, w = juce::jmin (108, (chain.getWidth() - 7 * gap) / 8);
+    chain = chain.withSizeKeepingCentre (w * 8 + gap * 7, chain.getHeight());
+    for (auto& slot : impl->slots)
     {
-        t.setBounds (chain.removeFromLeft (w));
+        slot = chain.removeFromLeft (w);
         chain.removeFromLeft (gap);
     }
+    layoutChain();
+
+    auto moveArea = titleArea.withTrimmedLeft (titleArea.getWidth() - 246).withWidth (92).reduced (0, 9);
+    impl->moveLeft.setBounds (moveArea.removeFromLeft (44));
+    impl->moveRight.setBounds (moveArea.removeFromRight (44));
 
     impl->power.setBounds (titleArea.withTrimmedLeft (titleArea.getWidth() - 150).reduced (20, 8));
 
@@ -643,6 +715,7 @@ void CoroaAmpEditor::resized()
         impl->knobs[i].setBounds (col.withSizeKeepingCentre (k, k));
     }
     impl->delayPanel->setBounds (mainArea);
+    impl->modPanel->setBounds (mainArea);
     impl->compPanel->setBounds (mainArea);
     impl->drivePanel->setBounds (mainArea);
     impl->reverbPanel->setBounds (mainArea);
@@ -677,6 +750,64 @@ void CoroaAmpEditor::resized()
     impl->tunerCard.setBounds (row.removeFromLeft (cw));
 }
 
+void CoroaAmpEditor::layoutChain()
+{
+    const auto views = chainViews (processor.getOrder());
+    for (size_t i = 0; i < 8; ++i)
+    {
+        auto& tile = impl->tiles[(size_t) views[i]];
+        if (! tile.dragging)
+            tile.setBounds (impl->slots[i]);
+    }
+}
+
+// Solta um bloco na posicao x: amp e cab se movem juntos.
+void CoroaAmpEditor::dropBlock (int tile, int x)
+{
+    const int moved = blockOfView[tile];
+    const auto order = processor.getOrder();
+    const auto views = chainViews (order);
+    std::vector<int> blocks;
+    int position = 0;
+    for (int block : order)
+    {
+        if (block == moved)
+            continue;
+        float centre = 0.0f;
+        int count = 0;
+        for (size_t i = 1; i < 8; ++i)
+            if (blockOfView[views[i]] == block)
+            {
+                centre += (float) impl->slots[i].getCentreX();
+                ++count;
+            }
+        if ((float) x > centre / (float) count)
+            ++position;
+        blocks.push_back (block);
+    }
+    blocks.insert (blocks.begin() + position, moved);
+    CoroaAmpProcessor::Order next {};
+    std::copy (blocks.begin(), blocks.end(), next.begin());
+    processor.setOrder (next);
+    refresh();
+}
+
+// Setas: troca o bloco aberto com o vizinho.
+void CoroaAmpEditor::moveBlock (int step)
+{
+    auto order = processor.getOrder();
+    for (int i = 0; i < (int) order.size(); ++i)
+        if (order[(size_t) i] == blockOfView[(int) view])
+        {
+            const int other = i + step;
+            if (other >= 0 && other < (int) order.size())
+                std::swap (order[(size_t) i], order[(size_t) other]);
+            break;
+        }
+    processor.setOrder (order);
+    refresh();
+}
+
 void CoroaAmpEditor::paint (juce::Graphics& g)
 {
     g.fillAll (bgDark);
@@ -692,7 +823,7 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (25.0f, juce::Font::bold));
     g.drawText ("COROA AMP", headerArea.withWidth (220).withTrimmedLeft (22), juce::Justification::centredLeft);
     g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-    g.drawText ("CADEIA DE SINAL", chainArea.withTrimmedLeft (22).withHeight (26), juce::Justification::centredLeft);
+    g.drawText ("CADEIA DE SINAL  -  arraste um bloco para mudar a ordem", chainArea.withTrimmedLeft (22).withHeight (26), juce::Justification::centredLeft);
 
     // medidores
     auto meters = headerArea.withTrimmedLeft (juce::jmax (880, headerArea.getWidth() - 270)).reduced (14, 20);
@@ -711,19 +842,19 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     meter (meters.removeFromTop (9), "OUT", processor.outputLevel.load());
 
     // ligacoes da cadeia: IN -> blocos -> OUT
-    const int y = impl->tiles[0].getY() + impl->tiles[0].box().getCentreY();
+    const int y = impl->slots[0].getY() + impl->tiles[0].box().getCentreY();
     g.setColour (goldDim);
-    for (int i = 0; i <= 7; ++i)
+    for (int i = 0; i <= 8; ++i)
     {
-        const int from = i == 0 ? impl->tiles[0].getX() - 26 : impl->tiles[(size_t) i - 1].getRight();
-        const int to = i == 7 ? impl->tiles[6].getRight() + 26 : impl->tiles[(size_t) i].getX();
+        const int from = i == 0 ? impl->slots[0].getX() - 26 : impl->slots[(size_t) i - 1].getRight();
+        const int to = i == 8 ? impl->slots[7].getRight() + 26 : impl->slots[(size_t) i].getX();
         g.drawArrow ({ (float) from, (float) y, (float) to, (float) y }, 1.6f, 7.0f, 7.0f);
     }
-    g.drawEllipse ((float) impl->tiles[0].getX() - 46.0f, (float) y - 10.0f, 20.0f, 20.0f, 1.6f);
-    g.drawEllipse ((float) impl->tiles[6].getRight() + 26.0f, (float) y - 10.0f, 20.0f, 20.0f, 1.6f);
+    g.drawEllipse ((float) impl->slots[0].getX() - 46.0f, (float) y - 10.0f, 20.0f, 20.0f, 1.6f);
+    g.drawEllipse ((float) impl->slots[7].getRight() + 26.0f, (float) y - 10.0f, 20.0f, 20.0f, 1.6f);
 
     const char* titles[][2] = { { "AFINADOR", "Cromatico" }, { "PEDAL", "Coroa Comp" }, { "PEDAL", "Coroa Drive" }, { "AMPLIFICADOR", "Coroa Amp" },
-                                { "CAIXA", "Coroa 2x12" }, { "PEDAL", "Coroa Delay" }, { "PEDAL", "Coroa Verb" } };
+                                { "CAIXA", "Coroa 2x12" }, { "PEDAL", "Coroa Mod" }, { "PEDAL", "Coroa Delay" }, { "PEDAL", "Coroa Verb" } };
     g.setColour (gold);
     g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
     g.drawText (titles[(int) view][0], titleArea.withTrimmedLeft (22).withWidth (130), juce::Justification::centredLeft);

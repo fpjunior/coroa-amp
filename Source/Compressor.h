@@ -19,7 +19,7 @@ public:
     }
 
     // sustain e blend: 0..1
-    void process (float* x, int num, bool on, float sustain, float attackMs, float levelDb, float blend)
+    void process (float* x, float* right, int num, bool on, float sustain, float attackMs, float levelDb, float blend)
     {
         if (! on && amount < 1.0e-4f)
         {
@@ -36,13 +36,16 @@ public:
 
         for (int i = 0; i < num; ++i)
         {
-            envelope = juce::jmax (std::abs (x[i]), envelope * fall);
+            const float peak = right != nullptr ? juce::jmax (std::abs (x[i]), std::abs (right[i])) : std::abs (x[i]);
+            envelope = juce::jmax (peak, envelope * fall);
             const float over = juce::Decibels::gainToDecibels (envelope) - threshold;
             const float target = over > 0.0f ? over * slope : 0.0f;
             reductionDb += (target > reductionDb ? attack : release) * (target - reductionDb);
-            const float compressed = x[i] * juce::Decibels::decibelsToGain (makeup - reductionDb);
+            const float gain = juce::Decibels::decibelsToGain (makeup - reductionDb);
             amount += fade * ((on ? blend : 0.0f) - amount);
-            x[i] += (compressed - x[i]) * amount;
+            x[i] += (x[i] * gain - x[i]) * amount;
+            if (right != nullptr)
+                right[i] += (right[i] * gain - right[i]) * amount;
         }
     }
 

@@ -6,7 +6,7 @@
 class CoroaAmpEditor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
-    enum class View { tuner, comp, drive, amp, cab, delay, reverb };
+    enum class View { tuner, comp, drive, amp, cab, mod, delay, reverb };
 
     explicit CoroaAmpEditor (CoroaAmpProcessor&);
     ~CoroaAmpEditor() override;
@@ -21,6 +21,9 @@ private:
     void refresh();
     void chooseFile (bool capture);
     void chooseCab();
+    void layoutChain();
+    void dropBlock (int tile, int x);
+    void moveBlock (int step);
     void stepPreset (int delta);
     void presetMenu();
     void save (bool askName);

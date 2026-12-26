@@ -13,9 +13,12 @@ const char* const sceneIds[] = { "inputGain", "drive", "driveTone", "driveLevel"
     "reverbMix", "reverbSize", "reverbTone", "outputGain", "driveOn", "delayOn", "reverbOn", "cabOn", "ampOn", "cabMix",
     "reverbType", "reverbShimmer", "ampModel", "cut",
     "reverbSwell", "swellTime",
-    "compOn", "compSustain", "compAttack", "compLevel", "compBlend" };
+    "compOn", "compSustain", "compAttack", "compLevel", "compBlend",
+    "modOn", "modType", "modRate", "modDepth", "modMix" };
 
 struct FactoryScene { float input, drive, bass, mid, treble, presence, delay, reverb, output; };
+const char* const blockNames[] = { "comp", "drive", "amp", "mod", "delay", "reverb" };
+
 constexpr FactoryScene factory[] = {
     { 0.0f,  5.0f, 2.0f,  0.0f, 3.0f, 2.0f, 25.0f, 35.0f,  0.0f },  // CLEAN
     { 2.0f, 28.0f, 1.0f,  2.0f, 2.0f, 1.0f, 12.0f, 18.0f, -2.0f },  // CRUNCH
@@ -72,22 +75,10 @@ void CoroaAmpProcessor::ensureScenes()
                 scene.setProperty ("reverbType", i == 3 ? 1.0f : 0.0f, nullptr);
                 scene.setProperty ("reverbShimmer", 30.0f, nullptr);
             }
-            if (! scene.hasProperty ("reverbSwell"))
-            {
-                scene.setProperty ("reverbSwell", 0.0f, nullptr);
-                scene.setProperty ("swellTime", 700.0f, nullptr);
-            }
-            for (auto* id : { "compOn", "compSustain", "compAttack", "compLevel", "compBlend" })
+            for (auto* id : sceneIds) // controles criados depois: entram no valor padrao
                 if (! scene.hasProperty (id))
-                {
-                    auto* p = apvts.getParameter (id);
-                    scene.setProperty (id, p->convertFrom0to1 (p->getDefaultValue()), nullptr);
-                }
-            if (! scene.hasProperty ("ampModel")) // cenas salvas antes do Top Boost
-            {
-                scene.setProperty ("ampModel", 0.0f, nullptr);
-                scene.setProperty ("cut", 30.0f, nullptr);
-            }
+                    if (auto* p = apvts.getParameter (id))
+                        scene.setProperty (id, p->convertFrom0to1 (p->getDefaultValue()), nullptr);
         }
         return;
     }
@@ -377,6 +368,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
     knob ("compAttack", "Comp Attack", 1.0f, 50.0f, 12.0f);
     knob ("compLevel", "Comp Level", -12.0f, 12.0f, 0.0f);
     knob ("compBlend", "Comp Blend", 0.0f, 100.0f, 100.0f);
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "modOn", 1 }, "Mod On", false));
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "modType", 1 }, "Mod Type", juce::StringArray { "Chorus", "Detune", "Rotary", "Tremolo" }, 0));
+    knob ("modRate", "Mod Rate", 0.0f, 100.0f, 35.0f);
+    knob ("modDepth", "Mod Depth", 0.0f, 100.0f, 50.0f);
+    knob ("modMix", "Mod Mix", 0.0f, 100.0f, 70.0f);
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { "ampModel", 1 }, "Amp Model", juce::StringArray { "Captura", "Top Boost", "Clean Boutique", "Brit Chime" }, 0));
     knob ("cut", "Cut", 0.0f, 100.0f, 30.0f);
@@ -388,12 +386,12 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     using Coefs = juce::dsp::IIR::Coefficients<float>;
     currentSampleRate = sampleRate;
     maxBlockSize = juce::jmax (16, samplesPerBlock);
-    mono.setSize (1, maxBlockSize);
-    echo.setSize (2, maxBlockSize);
+    work.setSize (2, maxBlockSize);
     cabDry.setSize (1, maxBlockSize);
     swellGain.setSize (1, maxBlockSize);
     swell.prepare (sampleRate);
     compressor.prepare (sampleRate);
+    modulation.prepare (sampleRate);
 
     const juce::dsp::ProcessSpec monoSpec { sampleRate, (juce::uint32) maxBlockSize, 1 };
     const juce::dsp::ProcessSpec stereoSpec { sampleRate, (juce::uint32) maxBlockSize, 2 };
@@ -442,12 +440,14 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     for (auto* v : { &inGain, &outGain, &driveAmount, &delayMixS, &levelGain })
         v->reset (sampleRate, 0.03);
     delaySamples.reset (sampleRate, 0.25);
+    ampGainS.reset (sampleRate, 0.03);
+    ampGainS.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("ampGain")));
     inGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("inputGain")));
     outGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("outputGain")));
     driveAmount.setCurrentAndTargetValue (param ("drive") / 100.0f);
     delayMixS.setCurrentAndTargetValue (0.0f);
     levelGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (
-        (param ("driveOn") > 0.5f ? param ("driveLevel") : 0.0f) + param ("ampGain")));
+        param ("driveOn") > 0.5f ? param ("driveLevel") : 0.0f));
     updateDelayTime();
     delaySamples.setCurrentAndTargetValue ((float) (currentDelayMs.load() * 0.001 * sampleRate));
     gateEnv = 0.0f;
@@ -540,37 +540,78 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     outputLevel.store (peak);
 }
 
-// Cadeia: gate -> compressor -> drive -> amp (NAM) -> caixa (IR) -> EQ -> delay -> reverb -> limiter
-void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, int num)
+CoroaAmpProcessor::Order CoroaAmpProcessor::getOrder() const
 {
-    auto* x = mono.getWritePointer (0);
-    juce::FloatVectorOperations::copy (x, buffer.getReadPointer (activeInput, start), num);
+    const auto packed = packedOrder.load();
+    Order order {};
+    for (int i = 0; i < numBlocks; ++i)
+        order[(size_t) i] = (int) ((packed >> (4 * i)) & 15u);
+    return order;
+}
 
-    const bool driveOn = param ("driveOn") > 0.5f;
-    inGain.setTargetValue (juce::Decibels::decibelsToGain (param ("inputGain")));
-    driveAmount.setTargetValue (driveOn ? param ("drive") / 100.0f : 0.0f);
-
-    // ---------- noise gate (detecta a guitarra limpa) ----------
-    const float threshold = juce::Decibels::decibelsToGain (param ("gate"));
-    const float envFall = (float) std::exp (-1.0 / (0.050 * currentSampleRate));
-    const float open    = (float) (1.0 - std::exp (-1.0 / (0.001 * currentSampleRate)));
-    const float close   = (float) (1.0 - std::exp (-1.0 / (0.120 * currentSampleRate)));
-    for (int i = 0; i < num; ++i)
+void CoroaAmpProcessor::setOrder (const Order& order)
+{
+    uint32_t packed = 0;
+    juce::StringArray names;
+    for (int i = 0; i < numBlocks; ++i)
     {
-        gateEnv = juce::jmax (std::abs (x[i]), gateEnv * envFall);
-        const float target = gateEnv > threshold ? 1.0f : 0.0f;
-        gateGain += (target - gateGain) * (target > gateGain ? open : close);
-        x[i] *= gateGain * inGain.getNextValue();
+        packed |= (uint32_t) order[(size_t) i] << (4 * i);
+        names.add (blockNames[order[(size_t) i]]);
     }
+    packedOrder = packed;
+    apvts.state.setProperty ("chainOrder", names.joinIntoString (","), nullptr);
+}
 
-    // o swell escuta a guitarra limpa; o ganho entra antes do delay e do reverb
-    swell.process (x, swellGain.getWritePointer (0), num,
-                   param ("reverbOn") > 0.5f && param ("reverbSwell") > 0.5f, param ("swellTime"));
+// Le a ordem salva; se faltar ou estiver errada, usa a ordem padrao.
+void CoroaAmpProcessor::loadOrder()
+{
+    const auto names = juce::StringArray::fromTokens (apvts.state.getProperty ("chainOrder").toString(), ",", "");
+    Order order { compBlock, driveBlock, ampBlock, modBlock, delayBlock, reverbBlock };
+    uint32_t seen = 0, packed = 0;
+    if (names.size() == numBlocks)
+        for (int i = 0; i < numBlocks; ++i)
+            for (int b = 0; b < numBlocks; ++b)
+                if (names[i] == blockNames[b] && (seen & (1u << b)) == 0)
+                {
+                    seen |= 1u << b;
+                    packed |= (uint32_t) b << (4 * i);
+                }
+    if (seen != (1u << numBlocks) - 1)
+    {
+        packed = 0;
+        for (int i = 0; i < numBlocks; ++i)
+            packed |= (uint32_t) order[(size_t) i] << (4 * i);
+    }
+    packedOrder = packed;
+}
 
-    compressor.process (x, num, param ("compOn") > 0.5f, param ("compSustain") / 100.0f,
-                        param ("compAttack"), param ("compLevel"), param ("compBlend") / 100.0f);
+void CoroaAmpProcessor::makeMono (int num)
+{
+    if (! stereo)
+        return;
+    auto* l = work.getWritePointer (0);
+    const auto* r = work.getReadPointer (1);
+    for (int i = 0; i < num; ++i)
+        l[i] = 0.5f * (l[i] + r[i]);
+    stereo = false;
+}
 
-    // ---------- drive com oversampling 4x ----------
+void CoroaAmpProcessor::makeStereo (int num)
+{
+    if (! stereo)
+        work.copyFrom (1, 0, work, 0, 0, num);
+    stereo = true;
+}
+
+// Drive com oversampling 4x (pedal mono).
+void CoroaAmpProcessor::processDrive (int num)
+{
+    makeMono (num);
+    auto* x = work.getWritePointer (0);
+    const bool driveOn = param ("driveOn") > 0.5f;
+    driveAmount.setTargetValue (driveOn ? param ("drive") / 100.0f : 0.0f);
+    *driveTone.coefficients = juce::dsp::IIR::ArrayCoefficients<float>::makeLowPass (
+        currentSampleRate * 4.0, (float) (1500.0 * std::pow (10.0, param ("driveTone") / 100.0)));
     float* channels[] = { x };
     juce::dsp::AudioBlock<float> block (channels, 1, (size_t) num);
     auto up = oversampling.processSamplesUp (block);
@@ -591,15 +632,23 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
     }
     oversampling.processSamplesDown (block);
 
-    // tone do drive, volume do pedal e GAIN do amp (entrada da captura)
-    const int ampModel = juce::roundToInt (param ("ampModel"));
-    const bool useTopBoost = param ("ampOn") > 0.5f && ampModel == 1;
-    *driveTone.coefficients = juce::dsp::IIR::ArrayCoefficients<float>::makeLowPass (
-        currentSampleRate * 4.0, (float) (1500.0 * std::pow (10.0, param ("driveTone") / 100.0)));
-    levelGain.setTargetValue (juce::Decibels::decibelsToGain (
-        (driveOn ? param ("driveLevel") : 0.0f) + (useTopBoost ? 0.0f : param ("ampGain"))));
+    levelGain.setTargetValue (juce::Decibels::decibelsToGain (driveOn ? param ("driveLevel") : 0.0f));
     for (int i = 0; i < num; ++i)
         x[i] *= levelGain.getNextValue();
+}
+
+// Amp + caixa + EQ (um bloco so, mono).
+void CoroaAmpProcessor::processAmp (int num)
+{
+    makeMono (num);
+    auto* x = work.getWritePointer (0);
+    float* channels[] = { x };
+    juce::dsp::AudioBlock<float> block (channels, 1, (size_t) num);
+    const int ampModel = juce::roundToInt (param ("ampModel"));
+    const bool useTopBoost = param ("ampOn") > 0.5f && ampModel == 1;
+    ampGainS.setTargetValue (juce::Decibels::decibelsToGain (useTopBoost ? 0.0f : param ("ampGain")));
+    for (int i = 0; i < num; ++i)
+        x[i] *= ampGainS.getNextValue();
 
     // ---------- amp: Top Boost, captura NAM ou pre-amp embutido ----------
     if (useTopBoost) // GAIN (-12..12) vira 0..1; o tone stack fica dentro do amp
@@ -647,40 +696,42 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
     // ---------- EQ (no Top Boost ja foi aplicado no amp) ----------
     for (int i = 0; ! useTopBoost && i < num; ++i)
         x[i] = presenceF.processSample (trebleF.processSample (midF.processSample (bassF.processSample (x[i]))));
+}
 
-    juce::FloatVectorOperations::multiply (x, swellGain.getReadPointer (0), num);
-
-    // ---------- delay (repeticoes vao escurecendo) ----------
+// Delay estereo; as repeticoes vao escurecendo.
+void CoroaAmpProcessor::processDelay (int num, bool stereoOut)
+{
+    const bool stereoIn = stereo;
+    makeStereo (num);
     delayMixS.setTargetValue (param ("delayOn") > 0.5f ? param ("delayMix") / 100.0f * 0.6f : 0.0f);
     delaySamples.setTargetValue ((float) (currentDelayMs.load() * 0.001 * currentSampleRate));
     const double cutoff = 800.0 * std::pow (10.0, param ("delayTone") / 100.0); // 800 Hz a 8 kHz
     const float damp = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * cutoff / currentSampleRate));
     const float feedback = param ("delayFeedback") / 100.0f;
-    const bool ping = param ("delayPing") > 0.5f && buffer.getNumChannels() > 1;
-    auto* left = echo.getWritePointer (0);
-    auto* right = echo.getWritePointer (1);
+    const bool ping = param ("delayPing") > 0.5f && stereoOut;
+    auto* left = work.getWritePointer (0);
+    auto* right = work.getWritePointer (1);
     for (int i = 0; i < num; ++i)
     {
+        const float inL = left[i], inR = right[i];
         const float time = delaySamples.getNextValue();
         const float wetL = delayLine.popSample (0, time);
         const float wetR = delayLine.popSample (1, time);
         delayDamp[0] += damp * (wetL - delayDamp[0]);
         delayDamp[1] += damp * (wetR - delayDamp[1]);
         // ping pong: entra na esquerda e as repeticoes cruzam de lado
-        delayLine.pushSample (0, x[i] + delayDamp[ping ? 1 : 0] * feedback);
-        delayLine.pushSample (1, ping ? delayDamp[0] : x[i] + delayDamp[1] * feedback);
+        delayLine.pushSample (0, (ping && stereoIn ? 0.5f * (inL + inR) : inL) + delayDamp[ping ? 1 : 0] * feedback);
+        delayLine.pushSample (1, ping ? delayDamp[0] : inR + delayDamp[1] * feedback);
         const float level = delayMixS.getNextValue();
-        left[i]  = x[i] + wetL * level;
-        right[i] = x[i] + wetR * level;
+        left[i]  = inL + wetL * level;
+        right[i] = inR + wetR * level;
     }
+}
 
-    // ---------- reverb estereo, saida e limiter ----------
-    const int outs = juce::jmin (2, buffer.getNumChannels());
-    for (int ch = 0; ch < outs; ++ch)
-        buffer.copyFrom (ch, start, echo, ch, 0, num);
-    for (int ch = 2; ch < buffer.getNumChannels(); ++ch)
-        buffer.clear (ch, start, num);
-
+// Reverb estereo: sala (juce) ou cloud.
+void CoroaAmpProcessor::processReverb (int num)
+{
+    makeStereo (num);
     const float mix = param ("reverbOn") > 0.5f ? param ("reverbMix") / 100.0f : 0.0f;
     juce::dsp::Reverb::Parameters rv;
     rv.roomSize = 0.45f + param ("reverbSize") / 100.0f * 0.5f;
@@ -691,14 +742,81 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
     rv.dryLevel = 0.5f; // juce::Reverb multiplica o dry por 2
     reverb.setParameters (rv);
 
+    auto wet = juce::dsp::AudioBlock<float> (work).getSubBlock (0, (size_t) num);
+    juce::dsp::ProcessContextReplacing<float> ctx (wet);
+    reverb.process (ctx);
+    cloud.process (work.getWritePointer (0), work.getWritePointer (1), num,
+                   useCloud && param ("reverbOn") > 0.5f, param ("reverbMix") / 100.0f,
+                   param ("reverbSize") / 100.0f, param ("reverbTone") / 100.0f, param ("reverbShimmer") / 100.0f);
+}
+
+// Gate -> blocos na ordem escolhida pelo usuario -> saida e limiter.
+void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, int num)
+{
+    stereo = false;
+    auto* x = work.getWritePointer (0);
+    juce::FloatVectorOperations::copy (x, buffer.getReadPointer (activeInput, start), num);
+
+    inGain.setTargetValue (juce::Decibels::decibelsToGain (param ("inputGain")));
+
+    // ---------- noise gate (detecta a guitarra limpa) ----------
+    const float threshold = juce::Decibels::decibelsToGain (param ("gate"));
+    const float envFall = (float) std::exp (-1.0 / (0.050 * currentSampleRate));
+    const float open    = (float) (1.0 - std::exp (-1.0 / (0.001 * currentSampleRate)));
+    const float close   = (float) (1.0 - std::exp (-1.0 / (0.120 * currentSampleRate)));
+    for (int i = 0; i < num; ++i)
+    {
+        gateEnv = juce::jmax (std::abs (x[i]), gateEnv * envFall);
+        const float target = gateEnv > threshold ? 1.0f : 0.0f;
+        gateGain += (target - gateGain) * (target > gateGain ? open : close);
+        x[i] *= gateGain * inGain.getNextValue();
+    }
+
+    // o swell escuta a guitarra limpa; o ganho entra antes do primeiro delay/reverb
+    swell.process (x, swellGain.getWritePointer (0), num,
+                   param ("reverbOn") > 0.5f && param ("reverbSwell") > 0.5f, param ("swellTime"));
+
+    const int outs = juce::jmin (2, buffer.getNumChannels());
+    bool swelled = false;
+    for (int block : getOrder())
+    {
+        if (! swelled && (block == delayBlock || block == reverbBlock))
+        {
+            for (int ch = 0; ch < (stereo ? 2 : 1); ++ch)
+                juce::FloatVectorOperations::multiply (work.getWritePointer (ch), swellGain.getReadPointer (0), num);
+            swelled = true;
+        }
+        switch (block)
+        {
+            case compBlock:
+                compressor.process (work.getWritePointer (0), stereo ? work.getWritePointer (1) : nullptr, num,
+                                    param ("compOn") > 0.5f, param ("compSustain") / 100.0f,
+                                    param ("compAttack"), param ("compLevel"), param ("compBlend") / 100.0f);
+                break;
+            case driveBlock: processDrive (num); break;
+            case ampBlock:   processAmp (num); break;
+            case modBlock:
+                makeStereo (num);
+                modulation.process (work.getWritePointer (0), outs > 1 ? work.getWritePointer (1) : nullptr, num,
+                                    param ("modOn") > 0.5f, juce::roundToInt (param ("modType")),
+                                    param ("modRate") / 100.0f, param ("modDepth") / 100.0f, param ("modMix") / 100.0f);
+                break;
+            case delayBlock:  processDelay (num, outs > 1); break;
+            case reverbBlock: processReverb (num); break;
+            default: break;
+        }
+    }
+
+    // ---------- saida e limiter ----------
+    makeStereo (num);
+    for (int ch = 0; ch < outs; ++ch)
+        buffer.copyFrom (ch, start, work, ch, 0, num);
+    for (int ch = 2; ch < buffer.getNumChannels(); ++ch)
+        buffer.clear (ch, start, num);
+
     auto out = juce::dsp::AudioBlock<float> (buffer).getSubsetChannelBlock (0, (size_t) outs)
                    .getSubBlock ((size_t) start, (size_t) num);
     juce::dsp::ProcessContextReplacing<float> ctx (out);
-    reverb.process (ctx);
-    cloud.process (out.getChannelPointer (0), outs > 1 ? out.getChannelPointer (1) : nullptr, num,
-                   useCloud && param ("reverbOn") > 0.5f, param ("reverbMix") / 100.0f,
-                   param ("reverbSize") / 100.0f, param ("reverbTone") / 100.0f, param ("reverbShimmer") / 100.0f);
-
     outGain.setTargetValue (juce::Decibels::decibelsToGain (param ("outputGain")));
     for (int i = 0; i < num; ++i)
     {
@@ -797,6 +915,7 @@ void CoroaAmpProcessor::setStateInformation (const void* data, int sizeInBytes)
             else if (ir == juce::File() || loadCabIR (ir).failed())
                 userIR = false;
             ensureScenes();
+            loadOrder();
         }
 }
 

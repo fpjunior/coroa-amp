@@ -44,6 +44,7 @@ juce_add_plugin(CoroaAmp
 
 target_sources(CoroaAmp PRIVATE
     Source/DelayPanel.cpp
+    Source/ModPanel.cpp
     Source/NamSlot.cpp
     Source/PedalPanel.cpp
     Source/ReverbPanel.cpp
@@ -73,6 +74,7 @@ juce_add_binary_data(CoroaArt NAMESPACE ArtData HEADER_NAME ArtData.h SOURCES
     assets/img/pedal_delay.png
     assets/img/pedal_comp.png
     assets/img/pedal_drive.png
+    assets/img/pedal_mod.png
     assets/img/pedal_reverb.png
     assets/img/fundo.jpg)
 set_target_properties(CoroaArt PROPERTIES POSITION_INDEPENDENT_CODE ON)
