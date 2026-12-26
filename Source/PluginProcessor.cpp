@@ -42,8 +42,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
 void CoroaAmpProcessor::prepareToPlay (double sampleRate, int)
 {
     currentSampleRate = sampleRate;
-    delayBuffer.assign ((size_t) (sampleRate * 2.0), 0.0f); // 2s stereo intercalado simples por canal via indice
-    delayWrite = 0;
+    for (auto& buffer : delayBuffers)
+        buffer.assign ((size_t) (sampleRate * 2.0), 0.0f); // 2 s por canal
+    delayWrite = { 0, 0 };
     for (auto& f : filters) f.reset();
 }
 
@@ -58,6 +59,13 @@ bool CoroaAmpProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
 void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
+
+    // Guitarra entra mono: duplica pro outro lado pra nao sair so num ouvido.
+    if (getTotalNumInputChannels() == 1 && buffer.getNumChannels() > 1)
+        buffer.copyFrom (1, 0, buffer, 0, 0, buffer.getNumSamples());
+    for (int ch = getTotalNumInputChannels(); ch < buffer.getNumChannels(); ++ch)
+        if (ch > 1)
+            buffer.clear (ch, 0, buffer.getNumSamples());
 
     const float inGain  = juce::Decibels::decibelsToGain (apvts.getRawParameterValue ("inputGain")->load());
     const float drive   = apvts.getRawParameterValue ("drive")->load() / 100.0f; // 0..1
@@ -83,7 +91,9 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         for (int i = 0; i < buffer.getNumSamples(); ++i)
         {
             float x = data[i] * inGain;
-            x = std::tanh (x * driveAmt) / std::tanh (driveAmt);
+            // Drive em 0 = clean de verdade; sobe misturando o saturado.
+            const float driven = std::tanh (x * driveAmt) / std::tanh (driveAmt);
+            x = x * (1.0f - drive) + driven * drive;
             // lowpass lento = graves; resto = medios/agudos
             st.low += 0.02f * (x - st.low);
             st.high += 0.35f * (x - st.high);
@@ -91,13 +101,15 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             float high = x - st.high;
             float mid = x - low - high;
             x = low * bassGain + mid * midGain + high * trebleGain;
-            // delay simples com realimentacao
+            // delay simples com realimentacao, buffer proprio de cada canal
+            auto& delayBuffer = delayBuffers[(size_t) juce::jmin (ch, 1)];
+            auto& writePos = delayWrite[(size_t) juce::jmin (ch, 1)];
             if (! delayBuffer.empty())
             {
-                size_t readPos = (delayWrite + delayBuffer.size() - (size_t) juce::jmax (1, delaySamples)) % delayBuffer.size();
+                size_t readPos = (writePos + delayBuffer.size() - (size_t) juce::jmax (1, delaySamples)) % delayBuffer.size();
                 float delayed = delayBuffer[readPos];
-                delayBuffer[delayWrite] = x + delayed * 0.35f;
-                delayWrite = (delayWrite + 1) % delayBuffer.size();
+                delayBuffer[writePos] = x + delayed * 0.35f;
+                writePos = (writePos + 1) % delayBuffer.size();
                 x = x * (1.0f - delayMix) + delayed * delayMix;
             }
             // reverb simples: rede de realimentacao com lowpass (ambiente de igreja)

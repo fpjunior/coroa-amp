@@ -7,8 +7,13 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     {
         s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 70, 20);
+        s.setColour (juce::Slider::textBoxTextColourId, juce::Colours::white);
+        s.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff1a3527));
+        s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colour (0xffd4af37).withAlpha (0.4f));
+        s.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xffd4af37));
         addAndMakeVisible (s);
         l.setText (name, juce::dontSendNotification);
+        l.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.9f));
         l.setJustificationType (juce::Justification::centred);
         addAndMakeVisible (l);
     };

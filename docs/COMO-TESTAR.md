@@ -1,18 +1,42 @@
 # Como testar o Coroa Amp no Mac
 
-1. Instale o Xcode (App Store) e o CMake (`brew install cmake`).
-2. Clone o JUCE ao lado: `git clone https://github.com/juce-framework/JUCE.git ~/JUCE`
-3. Clone este repo e compile:
-   ```bash
-   git clone https://github.com/fpjunior/coroa-amp.git
-   cd coroa-amp
-   cmake -B build -DJUCE_DIR=~/JUCE
-   cmake --build build --config Release
-   ```
-4. Abra o app **Coroa Amp** gerado em `build/CoroaAmp_artefacts/Release/Standalone/`,
-   ligue a guitarra na interface e toque. O VST3/AU é copiado automaticamente para as pastas do sistema e aparece no Reaper/Logic.
+## 1. Pré-requisitos (uma vez só)
+- Xcode pela App Store (ou só as Command Line Tools: `xcode-select --install`)
+- CMake: `brew install cmake`
+
+## 2. Baixar e compilar
+O repo é privado: se o `git clone` pedir senha, rode `gh auth login` antes
+(ou baixe o ZIP pelo botão **Code** no GitHub e descompacte).
+
+```bash
+git clone https://github.com/fpjunior/coroa-amp.git
+cd coroa-amp
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release -j
+```
+
+Não precisa clonar o JUCE na mão: a primeira compilação baixa o JUCE 8.0.6
+sozinha (demora um pouco; as próximas são rápidas). O VST3/AU é copiado
+automaticamente pras pastas do sistema e aparece no Reaper/Logic.
+
+## 3. Abrir e ligar a guitarra
+Abra o app **Coroa Amp** em `build/CoroaAmp_artefacts/Release/Standalone/`.
+Na primeira vez ele pode abrir sem som: é a configuração de áudio.
+
+1. Menu **Options → Audio/MIDI Settings**
+2. **Output** e **Input**: escolha sua interface de áudio
+3. **Active input channels**: deixe ligado o canal onde a guitarra está plugada
+4. **Buffer size**: 128 ou 256 (menor = menos atraso, mas pode estalar)
+5. Comece com o **Output** do plugin baixo e suba aos poucos.
+   Use fone ou caixa longe da guitarra pra não dar microfonia.
+
+Se sair som só de um lado, confira o canal de entrada ativo no passo 3.
 
 ## Presets para experimentar (valores dos knobs)
 - **Clean de adoração**: Input 0, Drive 5, Bass +2, Mid 0, Treble +3, Delay 25, Reverb 35, Output 0
 - **Drive de louvor**: Input +3, Drive 35, Bass +1, Mid +3, Treble +2, Delay 15, Reverb 20, Output -2
 - **Lead de solo**: Input +6, Drive 65, Bass 0, Mid +5, Treble +3, Delay 35, Reverb 25, Output -4
+
+## Se travar
+Me manda o erro exatamente como apareceu (print ou texto do terminal)
+que a gente resolve junto.

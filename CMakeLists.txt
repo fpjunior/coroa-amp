@@ -1,13 +1,27 @@
 cmake_minimum_required(VERSION 3.22)
 project(CoroaAmp VERSION 0.1.0)
 
-# JUCE: informe o caminho com -DJUCE_DIR=~/JUCE
-# ou descomente o FetchContent abaixo para baixar automaticamente.
-# include(FetchContent)
-# FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.6)
-# FetchContent_MakeAvailable(JUCE)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# JUCE 8.0.6 (versao fixa, a que este codigo espera).
+# Se voce ja tiver o JUCE clonado, aponte com -DJUCE_DIR=~/JUCE;
+# senao ele e baixado automaticamente na primeira compilacao.
 if(DEFINED JUCE_DIR)
     add_subdirectory(${JUCE_DIR} JUCE)
+else()
+    include(FetchContent)
+    FetchContent_Declare(JUCE
+        GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+        GIT_TAG 8.0.6
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(JUCE)
+endif()
+
+if(APPLE)
+    set(COROA_FORMATS AU VST3 Standalone)
+else()
+    set(COROA_FORMATS VST3 Standalone)
 endif()
 
 juce_add_plugin(CoroaAmp
@@ -20,7 +34,7 @@ juce_add_plugin(CoroaAmp
     COPY_PLUGIN_AFTER_BUILD TRUE
     PLUGIN_MANUFACTURER_CODE Kral
     PLUGIN_CODE CoAm
-    FORMATS AU VST3 Standalone
+    FORMATS ${COROA_FORMATS}
     PRODUCT_NAME "Coroa Amp")
 
 target_sources(CoroaAmp PRIVATE

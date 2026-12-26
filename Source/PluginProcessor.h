@@ -36,8 +36,8 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     struct FilterState { float low = 0.0f, high = 0.0f, verb = 0.0f, verb2 = 0.0f; void reset() { low = high = verb = verb2 = 0.0f; } };
     std::array<FilterState, 2> filters;
-    std::vector<float> delayBuffer;
-    size_t delayWrite = 0;
+    std::array<std::vector<float>, 2> delayBuffers; // um por canal, sem misturar L/R
+    std::array<size_t, 2> delayWrite { 0, 0 };
     double currentSampleRate = 44100.0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CoroaAmpProcessor)
 };

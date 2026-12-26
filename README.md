@@ -8,14 +8,16 @@ Protótipo inicial (23/12/2026): plugin VST3/AU/Standalone em JUCE (C++) com gan
 Próximos passos no `docs/ROTEIRO.md`.
 
 ## Como compilar (Mac)
-Pré-requisitos: Xcode, CMake 3.22+ e JUCE 8 (clonado ao lado ou via `JUCE_DIR`).
+Pré-requisitos: Xcode (ou Command Line Tools) e CMake 3.22+.
+Passo a passo completo, incluindo ligar a guitarra, em `docs/COMO-TESTAR.md`.
 
 ```bash
-cmake -B build -DJUCE_DIR=~/JUCE
-cmake --build build --config Release
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release -j
 ```
 
-O JUCE também pode ser baixado automaticamente se você descomentar o FetchContent no `CMakeLists.txt`.
+O JUCE 8.0.6 é baixado automaticamente na primeira compilação
+(ou aponte um clone seu com `-DJUCE_DIR=~/JUCE`).
 
 ## Estrutura
 - `Source/PluginProcessor.*` — motor de áudio (DSP)
