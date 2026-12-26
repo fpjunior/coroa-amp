@@ -32,6 +32,8 @@ private:
     void chooseFile (bool capture);
     void refreshFileLabels();
     void chooseCab();
+    void showDelay (bool);
+    bool delayView = false;
     void setParam (const char* id, float value);
     bool getBoolParam (const char* id) const;
     void toggleBoolParam (const char* id);

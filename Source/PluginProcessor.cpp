@@ -130,6 +130,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "delayTime", 1 }, "Delay Time",
         juce::NormalisableRange<float> (60.0f, 1200.0f, 1.0f), 375.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "delayFeedback", 1 }, "Delay Feedback",
+        juce::NormalisableRange<float> (0.0f, 90.0f, 1.0f), 38.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "delayTone", 1 }, "Delay Tone",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 60.0f));
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "delaySync", 1 }, "Delay Sync", false));
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "delayDiv", 1 }, "Delay Division",
+        juce::StringArray { "1/8", "1/8.", "1/4", "1/4.", "1/2" }, 1));
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "delayPing", 1 }, "Ping Pong", false));
     return { params.begin(), params.end() };
 }
 
@@ -139,6 +152,7 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     currentSampleRate = sampleRate;
     maxBlockSize = juce::jmax (16, samplesPerBlock);
     mono.setSize (1, maxBlockSize);
+    echo.setSize (2, maxBlockSize);
 
     const juce::dsp::ProcessSpec monoSpec { sampleRate, (juce::uint32) maxBlockSize, 1 };
     const juce::dsp::ProcessSpec stereoSpec { sampleRate, (juce::uint32) maxBlockSize, 2 };
@@ -171,8 +185,8 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     nam.prepare (sampleRate, maxBlockSize);
     cab.prepare (monoSpec);
 
-    delayLine.setMaximumDelayInSamples ((int) (sampleRate * 1.3));
-    delayLine.prepare (monoSpec);
+    delayLine.setMaximumDelayInSamples ((int) (sampleRate * 2.5));
+    delayLine.prepare (stereoSpec);
     delayLine.reset();
     reverb.prepare (stereoSpec);
     reverb.reset();
@@ -187,9 +201,30 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     outGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("outputGain")));
     driveAmount.setCurrentAndTargetValue (param ("drive") / 100.0f);
     delayMixS.setCurrentAndTargetValue (0.0f);
-    delaySamples.setCurrentAndTargetValue ((float) (param ("delayTime") * 0.001 * sampleRate));
-    gateEnv = delayDamp = 0.0f;
+    updateDelayTime();
+    delaySamples.setCurrentAndTargetValue ((float) (currentDelayMs.load() * 0.001 * sampleRate));
+    gateEnv = 0.0f;
+    delayDamp = {};
     gateGain = 1.0f;
+}
+
+// Sem SYNC: o tempo e o do knob/tap. Com SYNC: divisao do andamento da DAW
+// (no app sozinho, do andamento marcado no tap tempo).
+void CoroaAmpProcessor::updateDelayTime()
+{
+    const double tapMs = param ("delayTime");
+    double bpm = 60000.0 / tapMs;
+    double ms = tapMs;
+    if (param ("delaySync") > 0.5f)
+    {
+        if (auto* head = getPlayHead())
+            if (auto position = head->getPosition())
+                if (auto host = position->getBpm())
+                    bpm = juce::jlimit (30.0, 300.0, *host);
+        constexpr double beats[] = { 0.5, 0.75, 1.0, 1.5, 2.0 };
+        ms = juce::jmin (2400.0, 60000.0 / bpm * beats[juce::jlimit (0, 4, (int) param ("delayDiv"))]);
+    }
+    currentDelayMs = ms;
 }
 
 // ArrayCoefficients atualiza os filtros sem alocar memoria na thread de audio.
@@ -233,6 +268,7 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
     inputLevel.store (buffer.getMagnitude (activeInput, 0, total));
     updateTone();
+    updateDelayTime();
 
     // Alguns hosts mandam blocos maiores que o prometido: processa em fatias.
     for (int start = 0; start < total; start += maxBlockSize)
@@ -320,20 +356,32 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
 
     // ---------- delay (repeticoes vao escurecendo) ----------
     delayMixS.setTargetValue (param ("delayOn") > 0.5f ? param ("delayMix") / 100.0f * 0.6f : 0.0f);
-    delaySamples.setTargetValue ((float) (param ("delayTime") * 0.001 * currentSampleRate));
-    const float damp = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 3200.0 / currentSampleRate));
+    delaySamples.setTargetValue ((float) (currentDelayMs.load() * 0.001 * currentSampleRate));
+    const double cutoff = 800.0 * std::pow (10.0, param ("delayTone") / 100.0); // 800 Hz a 8 kHz
+    const float damp = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * cutoff / currentSampleRate));
+    const float feedback = param ("delayFeedback") / 100.0f;
+    const bool ping = param ("delayPing") > 0.5f && buffer.getNumChannels() > 1;
+    auto* left = echo.getWritePointer (0);
+    auto* right = echo.getWritePointer (1);
     for (int i = 0; i < num; ++i)
     {
-        const float wet = delayLine.popSample (0, delaySamples.getNextValue());
-        delayDamp += damp * (wet - delayDamp);
-        delayLine.pushSample (0, x[i] + delayDamp * 0.38f);
-        x[i] += wet * delayMixS.getNextValue();
+        const float time = delaySamples.getNextValue();
+        const float wetL = delayLine.popSample (0, time);
+        const float wetR = delayLine.popSample (1, time);
+        delayDamp[0] += damp * (wetL - delayDamp[0]);
+        delayDamp[1] += damp * (wetR - delayDamp[1]);
+        // ping pong: entra na esquerda e as repeticoes cruzam de lado
+        delayLine.pushSample (0, x[i] + delayDamp[ping ? 1 : 0] * feedback);
+        delayLine.pushSample (1, ping ? delayDamp[0] : x[i] + delayDamp[1] * feedback);
+        const float level = delayMixS.getNextValue();
+        left[i]  = x[i] + wetL * level;
+        right[i] = x[i] + wetR * level;
     }
 
     // ---------- reverb estereo, saida e limiter ----------
     const int outs = juce::jmin (2, buffer.getNumChannels());
     for (int ch = 0; ch < outs; ++ch)
-        buffer.copyFrom (ch, start, x, num);
+        buffer.copyFrom (ch, start, echo, ch, 0, num);
     for (int ch = 2; ch < buffer.getNumChannels(); ++ch)
         buffer.clear (ch, start, num);
 

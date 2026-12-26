@@ -33,6 +33,7 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     juce::AudioProcessorValueTreeState apvts;
+    std::atomic<double> currentDelayMs { 375.0 }; // tempo em uso, para o pedal de delay
     std::atomic<float> inputLevel { 0.0f };  // pico de entrada p/ medidor
     std::atomic<float> outputLevel { 0.0f }; // pico de saida p/ medidor
 
@@ -57,6 +58,7 @@ private:
     float param (const char* id) const { return apvts.getRawParameterValue (id)->load(); }
     void processChunk (juce::AudioBuffer<float>&, int start, int num);
     void updateTone();
+    void updateDelayTime();
     juce::Result loadDefaultCapture();
     void setCabEnabled (bool);
 
@@ -69,14 +71,15 @@ private:
     juce::dsp::IIR::Filter<float> drivePre, driveTone, ampTight, ampTone, dcBlock;
     juce::dsp::IIR::Filter<float> cabHP, cabBody, cabBite, cabLP1, cabLP2; // caixa embutida
     juce::dsp::IIR::Filter<float> bassF, midF, trebleF, presenceF;
-    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayLine;
+    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayLine; // 2 canais
     juce::dsp::Reverb reverb;
     juce::dsp::Limiter<float> limiter;
 
     juce::SmoothedValue<float> inGain, outGain, driveAmount, delayMixS, delaySamples;
-    float gateEnv = 0.0f, gateGain = 1.0f, delayDamp = 0.0f;
+    float gateEnv = 0.0f, gateGain = 1.0f;
+    std::array<float, 2> delayDamp {};
     int activeInput = 0;
-    juce::AudioBuffer<float> mono;
+    juce::AudioBuffer<float> mono, echo;
     double currentSampleRate = 48000.0;
     int maxBlockSize = 512;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CoroaAmpProcessor)

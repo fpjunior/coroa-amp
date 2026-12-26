@@ -61,3 +61,8 @@ Coloque os arquivos `.nam` e `.wav` em `assets/local/` antes de compilar. Eles e
 plugin e carregam sozinhos. A pasta nao vai para o GitHub (cada computador precisa da sua copia).
 Com mais de um `.nam`, o primeiro e usado. Os IRs aparecem na lista de caixas.
 Captura com caixa incluida (amp + cab) ja abre com o bloco CAB desligado.
+
+## Tela do delay
+Clique no bloco **DELAY** para abrir o pedal (o LED do bloco liga/desliga); **AMP/EQ** volta ao amp.
+MIX, TONE, FEEDBACK e TIME; **TAP TEMPO** no footswitch direito; **SYNC** usa o andamento da DAW
+(no app sozinho, o do tap) e o TIME passa a escolher a figura; **PING PONG** alterna os lados.

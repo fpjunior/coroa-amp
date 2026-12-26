@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "ArtData.h"
+#include "DelayPanel.h"
 
 namespace
 {
@@ -54,10 +55,14 @@ struct ChainBlock final : juce::Component
     bool toggleable = false;
     bool on = true;
     std::function<void()> onClick;
+    std::function<void()> onOpen; // bloco com tela propria: corpo abre, LED liga/desliga
+    bool selected = false;
 
-    void mouseDown (const juce::MouseEvent&) override
+    void mouseDown (const juce::MouseEvent& e) override
     {
-        if (toggleable && onClick != nullptr)
+        if (onOpen != nullptr && (! toggleable || e.y > 28))
+            onOpen();
+        else if (toggleable && onClick != nullptr)
             onClick();
     }
 
@@ -75,6 +80,11 @@ struct ChainBlock final : juce::Component
         g.fillRoundedRectangle (area, 8.0f);
         g.setColour ((on ? gold : goldDim).withAlpha (alpha));
         g.drawRoundedRectangle (area, 8.0f, 1.4f);
+        if (selected)
+        {
+            g.setColour (cream);
+            g.drawRoundedRectangle (area.expanded (2.0f), 10.0f, 2.0f);
+        }
 
         // LED
         auto led = juce::Rectangle<float> (9.0f, 9.0f).withCentre ({ area.getCentreX(), area.getY() + 13.0f });
@@ -162,6 +172,7 @@ struct CoroaAmpEditor::Impl
     juce::TextButton clearNam { "X" }, clearIr { "X" };
     juce::Label namName;
     std::unique_ptr<juce::FileChooser> chooser;
+    std::unique_ptr<DelayPanel> delayPanel;
     ChainBlock inBlock, driveBlock, ampBlock, cabBlock, delayBlock, reverbBlock, outBlock;
     SceneButton sceneButtons[5];
 };
@@ -242,6 +253,11 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     setupBlock (impl->delayBlock,  "DELAY",  juce::Colour (0xff274b63), true,  "delayOn");
     setupBlock (impl->reverbBlock, "REVERB", juce::Colour (0xff3d2b57), true,  "reverbOn");
     setupBlock (impl->outBlock,    "OUT",    juce::Colour (0xff274435), false, nullptr);
+
+    impl->delayPanel = std::make_unique<DelayPanel> (processor);
+    addChildComponent (*impl->delayPanel);
+    impl->ampBlock.onOpen   = [this] { showDelay (false); };
+    impl->delayBlock.onOpen = [this] { showDelay (true); };
 
     for (int i = 0; i < 5; ++i)
     {
@@ -343,6 +359,21 @@ void CoroaAmpEditor::chooseCab()
         processor.clearCabIR();
     else if (id >= 2 && id - 2 < irs.size())
         processor.useEmbeddedIR (irs[id - 2]);
+}
+
+void CoroaAmpEditor::showDelay (bool show)
+{
+    delayView = show;
+    juce::Component* ampControls[] = {
+        &impl->gain, &impl->bass, &impl->mid, &impl->treble, &impl->presence, &impl->master,
+        &impl->gainL, &impl->bassL, &impl->midL, &impl->trebleL, &impl->presenceL, &impl->masterL,
+        &impl->delay, &impl->reverb, &impl->gate, &impl->time,
+        &impl->delayL, &impl->reverbL, &impl->gateL, &impl->timeL,
+        &impl->loadNam, &impl->loadIr, &impl->clearNam, &impl->clearIr, &impl->namName, &impl->cabBox };
+    for (auto* c : ampControls)
+        c->setVisible (! show);
+    impl->delayPanel->setVisible (show);
+    repaint();
 }
 
 void CoroaAmpEditor::applyScene (int index)
@@ -449,6 +480,8 @@ void CoroaAmpEditor::resized()
     impl->clearIr.setBounds (bottom.removeFromRight (30));
     impl->cabBox.setBounds (bottom.reduced (6, 0));
 
+    impl->delayPanel->setBounds (ampArea);
+
     // cenas A-E
     auto scenesRow = scenesArea.reduced (28, 12);
     const int sw = juce::jmin (170, scenesRow.getWidth() / 5);
@@ -467,6 +500,8 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     for (int i = 0; i < 5; ++i)
         impl->sceneButtons[i].active = (i == currentScene);
 
+    impl->ampBlock.selected   = ! delayView;
+    impl->delayBlock.selected = delayView;
     g.fillAll (bgDark);
     g.drawImage (impl->backImage, getLocalBounds().toFloat(), juce::RectanglePlacement::fillDestination);
 
@@ -521,7 +556,7 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     // ---------- cadeia de sinal ----------
     g.setColour (gold);
     g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-    g.drawText ("CADEIA DE SINAL  (clique num pedal para ligar/desligar)",
+    g.drawText ("CADEIA DE SINAL  (clique em AMP ou DELAY para abrir; no LED para ligar/desligar)",
                 chainArea.reduced (28, 4).withHeight (20), juce::Justification::centredLeft, false);
 
     ChainBlock* blocks[7] = { &impl->inBlock, &impl->driveBlock, &impl->ampBlock, &impl->cabBlock,
@@ -541,6 +576,8 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
         g.strokePath (arrow, juce::PathStrokeType (2.0f));
     }
 
+    if (! delayView)
+    {
     // ---------- amplificador ----------
     const auto ampBox = ampImageBounds (ampArea);
     g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
@@ -554,6 +591,7 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     g.drawRoundedRectangle (plate, plate.getHeight() * 0.5f, 1.4f);
     g.setFont (juce::FontOptions (plate.getHeight() * 0.55f, juce::Font::bold));
     g.drawText ("COROA AMP", plate, juce::Justification::centred, false);
+    }
 
     // ---------- cenas ----------
     g.setColour (goldDim.withAlpha (0.6f));
