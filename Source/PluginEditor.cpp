@@ -221,7 +221,7 @@ struct CoroaAmpEditor::Impl
     juce::ComboBox modelBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modelAttachment;
 
-    juce::TextButton prev { "<" }, next { ">" }, preset, saveButton { "SALVAR" }, mute { "MUTE" }, power;
+    juce::TextButton prev { "<" }, next { ">" }, preset, saveButton { "SALVAR" }, mute { "MUTE" }, tapButton, power;
     juce::TextButton loadNam { "Carregar captura" }, clearNam { "X" }, loadIr { "Carregar IR" };
     juce::Label namName;
     juce::ComboBox cabBox;
@@ -298,6 +298,9 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     impl->next.onClick = [this] { stepPreset (1); };
     impl->preset.onClick = [this] { presetMenu(); };
     impl->saveButton.onClick = [this] { save (processor.getPresetName().isEmpty()); };
+    impl->tapButton.setTriggeredOnMouseDown (true); // marca o tempo na hora do toque
+    impl->tapButton.onClick = [this] { processor.tap(); refresh(); };
+    addAndMakeVisible (impl->tapButton);
     impl->mute.onClick = [this] { processor.muted = ! processor.muted.load(); refresh(); };
     impl->loadNam.onClick = [this] { chooseFile (true); };
     impl->clearNam.onClick = [this] { processor.clearCapture(); refresh(); };
@@ -509,6 +512,10 @@ void CoroaAmpEditor::refresh()
     impl->power.setButtonText (viewOn ? "LIGADO" : "DESLIGADO");
     impl->power.setToggleState (viewOn, juce::dontSendNotification);
     impl->mute.setToggleState (processor.muted.load(), juce::dontSendNotification);
+    const double bpm = processor.currentBpm.load(); // pisca no tempo
+    impl->tapButton.setButtonText ("TAP  " + juce::String (juce::roundToInt (bpm)));
+    impl->tapButton.setToggleState (std::fmod (juce::Time::getMillisecondCounterHiRes(), 60000.0 / bpm) < 90.0,
+                                    juce::dontSendNotification);
 
     const auto files = CoroaAmpProcessor::presetFiles();
     const auto name = processor.getPresetName();
@@ -524,7 +531,7 @@ void CoroaAmpEditor::refresh()
         impl->scenes[(size_t) i].active = i == processor.getCurrentScene();
         impl->scenes[(size_t) i].repaint();
     }
-    impl->tapCard.title = juce::String (juce::roundToInt (60000.0 / processor.apvts.getRawParameterValue ("delayTime")->load())) + " BPM";
+    impl->tapCard.title = juce::String (juce::roundToInt (processor.currentBpm.load())) + " BPM";
     impl->tunerCard.mark = "AF";
     impl->tunerCard.title = "AFINADOR";
     impl->tunerCard.detail = tuning ? "ligado (mudo)" : "desligado";
@@ -676,12 +683,14 @@ void CoroaAmpEditor::resized()
     // topo: navegacao de presets, salvar, mute
     auto top = headerArea.withTrimmedLeft (230).reduced (0, 14);
     impl->prev.setBounds (top.removeFromLeft (40));
-    impl->preset.setBounds (top.removeFromLeft (330));
+    impl->preset.setBounds (top.removeFromLeft (250));
     impl->next.setBounds (top.removeFromLeft (40));
     top.removeFromLeft (20);
     impl->saveButton.setBounds (top.removeFromLeft (100));
     top.removeFromLeft (12);
     impl->mute.setBounds (top.removeFromLeft (76));
+    top.removeFromLeft (12);
+    impl->tapButton.setBounds (top.removeFromLeft (100));
 
     auto chain = chainArea.reduced (60, 0).withTrimmedTop (24);
     const int gap = 20, w = juce::jmin (108, (chain.getWidth() - 7 * gap) / 8);

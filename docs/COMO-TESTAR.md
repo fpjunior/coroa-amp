@@ -71,7 +71,12 @@ AMP e CAB andam juntos; o afinador fica sempre no começo. A ordem é salva no p
 o que estiver antes deles em estéreo (mod, delay, reverb) é somado em mono.
 
 **MOD:** CHORUS, DETUNE, ROTARY (SPEED de lento a rápido) ou TREMOLO; knobs RATE, DEPTH e MIX.
-Vem desligado.
+Vem desligado. Cada efeito lembra os próprios ajustes: ao voltar para ele, os knobs voltam como estavam
+(use SALVAR para guardar no preset).
+Com a chave **SYNC** ligada, o RATE vira figura (1/1 a 1/16) e segue o andamento; o footswitch da direita é o TAP.
+
+**TAP global:** o botão TAP no topo (ou o cartão TAP embaixo) marca o andamento usado pelo delay e pelo MOD
+com SYNC. Dentro da DAW vale o andamento dela.
 
 No reverb, a chave escolhe **ROOM** (sala curta) ou **CLOUD** (ambiência longa e modulada, para worship).
 SHIMMER soma uma oitava acima na cauda e só funciona no CLOUD. No CLOUD a cauda termina sozinha

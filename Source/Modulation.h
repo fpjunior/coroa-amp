@@ -18,6 +18,9 @@ public:
         reset();
     }
 
+    // recomeca o ciclo (no TAP, para o tremolo cair junto com o tempo)
+    void restartCycle() { phase = drumPhase = 0.0; }
+
     void reset()
     {
         for (auto& l : lines)
@@ -25,13 +28,14 @@ public:
         write = 0;
         phase = drumPhase = shift[0] = shift[1] = 0.0;
         low = {};
+        bass = {};
         current = -1;
         amount.setCurrentAndTargetValue (0.0f);
         speed.setCurrentAndTargetValue (1.0f);
     }
 
     // rate, depth e mix: 0..1. right pode ser nullptr (saida mono).
-    void process (float* left, float* right, int num, bool on, int type, float rate, float depth, float mix)
+    void process (float* left, float* right, int num, bool on, int type, float rate, float depth, float mix, float syncHz = 0.0f)
     {
         amount.setTargetValue (on ? 1.0f : 0.0f);
         if (type != current) // troca de efeito: entra suave
@@ -43,7 +47,7 @@ public:
         const float hz = type == chorus ? 0.1f * std::pow (50.0f, rate)    // 0,1 a 5 Hz
                        : type == rotary ? 0.7f * std::pow (10.0f, rate)    // lento a rapido
                                         : 1.0f * std::pow (12.0f, rate);   // tremolo: 1 a 12 Hz
-        speed.setTargetValue (hz);
+        speed.setTargetValue (syncHz > 0.0f ? syncHz : hz);
         const float crossover = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 800.0 / sr));
         constexpr double twoPi = juce::MathConstants<double>::twoPi;
 
@@ -65,8 +69,7 @@ public:
                 const float wobble = 1.0f + 5.0f * depth;
                 const float a = read (0, ms (13.0f + wobble * (float) std::sin (twoPi * phase)));
                 const float b = read (1, ms (13.0f + wobble * (float) std::cos (twoPi * phase)));
-                outL += 0.5f * mix * (a - inL);
-                outR += 0.5f * mix * (b - inR);
+                addVoices (outL, outR, a, b, 0.8f * mix);
             }
             else if (type == detune)
             {
@@ -87,8 +90,7 @@ public:
                     }
                     voice[c] = v;
                 }
-                outL += 0.5f * mix * (voice[0] - inL);
-                outR += 0.5f * mix * (voice[1] - inR);
+                addVoices (outL, outR, voice[0], voice[1], 0.8f * mix);
             }
             else if (type == rotary)
             {
@@ -106,13 +108,17 @@ public:
                     const float high = moved - low[(size_t) c + 2];
                     rotor[c] = high * (1.0f + 0.55f * depth * horn) + low[(size_t) c] * (1.0f + 0.25f * depth * drum);
                 }
-                outL += mix * (rotor[0] - inL);
-                outR += mix * (rotor[1] - inR);
+                // no meio do MIX o seco e o girado se cancelam em parte: compensa
+                const float makeup = 1.1f + 1.6f * mix * (1.0f - mix);
+                outL = (inL + mix * (rotor[0] - inL)) * makeup;
+                outR = (inR + mix * (rotor[1] - inR)) * makeup;
             }
             else
             {
                 const float dip = 0.5f - 0.5f * (float) std::cos (twoPi * phase);
-                const float gain = (1.0f - depth * dip) * (1.0f + 0.3f * depth);
+                // mantem o volume medio igual ao do pedal desligado
+                const float makeup = 1.05f / std::sqrt (1.0f - depth + 0.375f * depth * depth);
+                const float gain = (1.0f - depth * dip) * makeup;
                 outL *= gain;
                 outR *= gain;
             }
@@ -126,6 +132,18 @@ public:
     }
 
 private:
+    // O som direto fica inteiro (ataque e peso) e as vozes sao somadas a ele,
+    // sem graves, para nao cancelar o corpo da guitarra.
+    void addVoices (float& left, float& right, float voiceL, float voiceR, float level)
+    {
+        const float cut = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 180.0 / sr));
+        bass[0] += cut * (voiceL - bass[0]);
+        bass[1] += cut * (voiceR - bass[1]);
+        const float keep = 1.0f - 0.08f * level;
+        left  = left * keep + level * (voiceL - bass[0]);
+        right = right * keep + level * (voiceR - bass[1]);
+    }
+
     float ms (float milliseconds) const { return (float) (milliseconds * 0.001 * sr); }
 
     float read (int channel, float delay) const // 0 = a amostra que acabou de entrar
@@ -148,6 +166,7 @@ private:
     std::array<std::vector<float>, 2> lines;
     size_t write = 0;
     std::array<float, 4> low {};
+    std::array<float, 2> bass {}; // graves tirados do sinal modulado
     int current = -1;
     juce::SmoothedValue<float> amount, speed;
 };

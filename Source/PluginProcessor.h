@@ -41,6 +41,7 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     std::atomic<double> currentDelayMs { 375.0 }; // tempo em uso, para o pedal de delay
+    std::atomic<double> currentBpm { 160.0 };     // andamento: da DAW ou do TAP
     std::atomic<float> inputLevel { 0.0f };  // pico de entrada p/ medidor
     std::atomic<float> outputLevel { 0.0f }; // pico de saida p/ medidor
 
@@ -79,6 +80,9 @@ public:
     Order getOrder() const;
     void setOrder (const Order&);
 
+    // Troca o efeito do pedal MOD: cada um guarda os proprios ajustes.
+    void selectModType (int type);
+
     void tap();                    // tap tempo do delay
     float detectPitch() const;     // Hz, ou 0 sem nota clara
     std::atomic<bool> muted { false }, tuning { false };
@@ -94,6 +98,7 @@ private:
     void processDelay (int num, bool stereoOut);
     void processReverb (int num);
     void loadOrder();
+    void rememberModSettings();
     void updateTone();
     void updateDelayTime();
     void ensureScenes();
@@ -124,6 +129,7 @@ private:
     Swell swell;
     Compressor compressor;
     Modulation modulation;
+    std::atomic<bool> tapped { false };
     std::atomic<uint32_t> packedOrder { 0x543210u }; // 4 bits por posicao
     juce::AudioBuffer<float> work; // sinal que percorre a cadeia
     bool stereo = false;

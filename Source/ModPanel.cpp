@@ -8,7 +8,8 @@ const juce::Colour cream { 0xfff2ead2 };
 
 ModPanel::ModPanel (CoroaAmpProcessor& p)
     : processor (p),
-      image (juce::ImageCache::getFromMemory (ArtData::pedal_mod_png, ArtData::pedal_mod_pngSize))
+      image (juce::ImageCache::getFromMemory (ArtData::pedal_mod_png, ArtData::pedal_mod_pngSize)),
+      lever (juce::ImageCache::getFromMemory (ArtData::chave_png, ArtData::chave_pngSize))
 {
     auto setup = [this] (juce::Slider& s, const char* id)
     {
@@ -22,6 +23,7 @@ ModPanel::ModPanel (CoroaAmpProcessor& p)
     rateA  = setup (rate, "modRate");
     depthA = setup (depth, "modDepth");
     mixA   = setup (mix, "modMix");
+    divisionA = setup (division, "modDiv"); // ocupa o lugar do RATE com SYNC ligado
 }
 
 juce::Rectangle<float> ModPanel::pedalBounds() const
@@ -47,6 +49,7 @@ void ModPanel::resized()
 {
     auto at = [this] (float cx, float cy) { return onPedal (cx - 82, cy - 82, 164, 164).toNearestInt(); };
     rate.setBounds (at (162, 142));
+    division.setBounds (rate.getBounds());
     depth.setBounds (at (438, 142));
     mix.setBounds (at (300, 270));
 }
@@ -56,8 +59,14 @@ void ModPanel::paint (juce::Graphics& g)
     const int type = juce::roundToInt (processor.apvts.getRawParameterValue ("modType")->load());
     const bool active = processor.apvts.getRawParameterValue ("modOn")->load() > 0.5f;
     const bool usesRate = type != 1, usesMix = type != 3; // detune sem RATE, tremolo sem MIX
-    rate.setEnabled (usesRate);
-    rate.setAlpha (usesRate ? 1.0f : 0.35f);
+    const bool sync = processor.apvts.getRawParameterValue ("modSync")->load() > 0.5f;
+    rate.setVisible (! sync);
+    division.setVisible (sync);
+    for (auto* knob : { &rate, &division })
+    {
+        knob->setEnabled (usesRate);
+        knob->setAlpha (usesRate ? 1.0f : 0.35f);
+    }
     mix.setEnabled (usesMix);
     mix.setAlpha (usesMix ? 1.0f : 0.35f);
 
@@ -71,7 +80,8 @@ void ModPanel::paint (juce::Graphics& g)
         g.setFont (juce::FontOptions (height * s, juce::Font::bold));
         g.drawText (t, area, juce::Justification::centred, false);
     };
-    text (type == 2 ? "SPEED" : "RATE", onPedal (62, 226, 200, 32), 28, cream.withAlpha (usesRate ? 1.0f : 0.4f));
+    const juce::String rateName = type == 2 ? "SPEED" : "RATE";
+    text (sync && usesRate ? rateName + " " + processor.apvts.getParameter ("modDiv")->getCurrentValueAsText() : rateName, onPedal (62, 226, 200, 32), 28, cream.withAlpha (usesRate ? 1.0f : 0.4f));
     text ("DEPTH", onPedal (338, 226, 200, 32), 28, cream);
     text ("MIX", onPedal (200, 350, 200, 32), 28, cream.withAlpha (usesMix ? 1.0f : 0.4f));
 
@@ -90,18 +100,36 @@ void ModPanel::paint (juce::Graphics& g)
               cream.withAlpha (i == type ? 1.0f : 0.7f));
     }
 
+    // chave SYNC, igual a do delay
+    const auto area = onPedal (262, 62, 76, 76);
+    auto placed = juce::AffineTransform::scale (area.getWidth() / (float) lever.getWidth())
+                      .translated (area.getX(), area.getY());
+    if (sync)
+        placed = juce::AffineTransform::verticalFlip ((float) lever.getHeight()).followedBy (placed);
+    g.drawImageTransformed (lever, placed);
+    text ("SYNC", onPedal (245, 140, 110, 26), 23, cream.withAlpha (usesRate ? 1.0f : 0.4f));
+
     text ("COROA", onPedal (100, 498, 400, 34), 30, juce::Colour (0xffbaffe4));
     text ("MOD", onPedal (100, 530, 400, 72), 72, cream);
 
-    const auto lamp = onPedal (287, 604, 26, 26);
-    const juce::Colour glow (0xffff5a3c);
-    if (active)
+    // LEDs: ligado e tempo piscando
+    auto led = [&] (float x, bool lit)
     {
-        g.setColour (glow.withAlpha (0.35f));
-        g.fillEllipse (lamp.expanded (10 * s));
-    }
-    g.setColour (active ? glow : juce::Colour (0xff3a1a14));
-    g.fillEllipse (lamp);
+        const auto dot = onPedal (x - 13, 604, 26, 26);
+        const juce::Colour colour (0xffff5a3c);
+        if (lit)
+        {
+            g.setColour (colour.withAlpha (0.35f));
+            g.fillEllipse (dot.expanded (10 * s));
+        }
+        g.setColour (lit ? colour : juce::Colour (0xff3a1a14));
+        g.fillEllipse (dot);
+    };
+    const double beat = 60000.0 / processor.currentBpm.load();
+    led (170, active);
+    led (430, std::fmod (juce::Time::getMillisecondCounterHiRes(), beat) < 90.0);
+    text ("LIGA", onPedal (110, 766, 120, 30), 24, cream);
+    text ("TAP " + juce::String (juce::roundToInt (processor.currentBpm.load())), onPedal (360, 766, 140, 30), 24, cream);
 }
 
 void ModPanel::mouseDown (const juce::MouseEvent& e)
@@ -115,13 +143,17 @@ void ModPanel::mouseDown (const juce::MouseEvent& e)
             param->endChangeGesture();
         }
     };
-    if (onPedal (235, 637, 130, 130).contains (e.position))
+    if (onPedal (365, 637, 130, 130).contains (e.position))
+        processor.tap();
+    if (onPedal (245, 55, 110, 115).contains (e.position))
+        set ("modSync", processor.apvts.getRawParameterValue ("modSync")->load() > 0.5f ? 0.0f : 1.0f);
+    if (onPedal (105, 637, 130, 130).contains (e.position))
         set ("modOn", processor.apvts.getRawParameterValue ("modOn")->load() > 0.5f ? 0.0f : 1.0f);
     for (int i = 0; i < 4; ++i)
     {
         const auto a = modeArea (i);
         if (onPedal (a.getX(), a.getY(), a.getWidth(), a.getHeight()).contains (e.position))
-            set ("modType", (float) i);
+            processor.selectModType (i);
     }
     repaint();
 }

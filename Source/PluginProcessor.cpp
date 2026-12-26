@@ -14,7 +14,7 @@ const char* const sceneIds[] = { "inputGain", "drive", "driveTone", "driveLevel"
     "reverbType", "reverbShimmer", "ampModel", "cut",
     "reverbSwell", "swellTime",
     "compOn", "compSustain", "compAttack", "compLevel", "compBlend",
-    "modOn", "modType", "modRate", "modDepth", "modMix" };
+    "modOn", "modType", "modRate", "modDepth", "modMix", "modSync", "modDiv" };
 
 struct FactoryScene { float input, drive, bass, mid, treble, presence, delay, reverb, output; };
 const char* const blockNames[] = { "comp", "drive", "amp", "mod", "delay", "reverb" };
@@ -112,9 +112,53 @@ int CoroaAmpProcessor::getCurrentScene() const
     return juce::jlimit (0, numScenes - 1, (int) apvts.state.getProperty ("scene", 0));
 }
 
+namespace
+{
+const char* const modMemoryIds[] = { "modRate", "modDepth", "modMix", "modSync", "modDiv" };
+// ponto de partida de cada efeito: chorus, detune, rotary, tremolo
+constexpr float modStart[4][5] = { { 35.0f, 50.0f, 70.0f, 0.0f, 2.0f },
+                                   { 35.0f, 35.0f, 70.0f, 0.0f, 2.0f },
+                                   { 30.0f, 60.0f, 100.0f, 0.0f, 2.0f },
+                                   { 55.0f, 60.0f, 70.0f, 0.0f, 3.0f } };
+}
+
+// Guarda os knobs atuais como sendo do efeito que esta selecionado.
+void CoroaAmpProcessor::rememberModSettings()
+{
+    auto memory = apvts.state.getOrCreateChildWithName ("MODMEM", nullptr);
+    while (memory.getNumChildren() < 4)
+        memory.appendChild (juce::ValueTree ("FX"), nullptr);
+    auto slot = memory.getChild (juce::jlimit (0, 3, juce::roundToInt (param ("modType"))));
+    for (auto* id : modMemoryIds)
+        slot.setProperty (id, param (id), nullptr);
+}
+
+void CoroaAmpProcessor::selectModType (int type)
+{
+    type = juce::jlimit (0, 3, type);
+    if (type == juce::roundToInt (param ("modType")))
+        return;
+    rememberModSettings();
+    const auto slot = apvts.state.getChildWithName ("MODMEM").getChild (type);
+    auto set = [this] (const char* id, float value)
+    {
+        if (auto* p = apvts.getParameter (id))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->convertTo0to1 (value));
+            p->endChangeGesture();
+        }
+    };
+    set ("modType", (float) type);
+    for (int i = 0; i < 5; ++i)
+        set (modMemoryIds[i], slot.hasProperty (modMemoryIds[i]) ? (float) slot.getProperty (modMemoryIds[i])
+                                                                 : modStart[type][i]);
+}
+
 void CoroaAmpProcessor::applyScene (int index)
 {
     ensureScenes();
+    rememberModSettings(); // o que estava nos knobs continua guardado
     const auto scene = apvts.state.getChildWithName ("SCENES").getChild (index);
     apvts.state.setProperty ("scene", index, nullptr);
     for (auto* id : sceneIds)
@@ -177,6 +221,7 @@ juce::Result CoroaAmpProcessor::loadPreset (const juce::File& file)
 void CoroaAmpProcessor::tap()
 {
     const double now = juce::Time::getMillisecondCounterHiRes();
+    tapped = true;
     const double gap = now - lastTap;
     lastTap = now;
     if (gap > 2000.0) { taps.clear(); return; }
@@ -375,6 +420,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
     knob ("modRate", "Mod Rate", 0.0f, 100.0f, 35.0f);
     knob ("modDepth", "Mod Depth", 0.0f, 100.0f, 50.0f);
     knob ("modMix", "Mod Mix", 0.0f, 100.0f, 70.0f);
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "modSync", 1 }, "Mod Sync", false));
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "modDiv", 1 }, "Mod Division",
+        juce::StringArray { "1/1", "1/2", "1/4", "1/8", "1/8T", "1/16" }, 2));
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { "ampModel", 1 }, "Amp Model", juce::StringArray { "Captura", "Top Boost", "Clean Boutique", "Brit Chime" }, 0));
     knob ("cut", "Cut", 0.0f, 100.0f, 30.0f);
@@ -462,12 +512,13 @@ void CoroaAmpProcessor::updateDelayTime()
     const double tapMs = param ("delayTime");
     double bpm = 60000.0 / tapMs;
     double ms = tapMs;
+    if (auto* head = getPlayHead()) // dentro da DAW vale o andamento dela
+        if (auto position = head->getPosition())
+            if (auto host = position->getBpm())
+                bpm = juce::jlimit (30.0, 300.0, *host);
+    currentBpm = bpm;
     if (param ("delaySync") > 0.5f)
     {
-        if (auto* head = getPlayHead())
-            if (auto position = head->getPosition())
-                if (auto host = position->getBpm())
-                    bpm = juce::jlimit (30.0, 300.0, *host);
         constexpr double beats[] = { 0.5, 0.75, 1.0, 1.5, 2.0 };
         ms = juce::jmin (2400.0, 60000.0 / bpm * beats[juce::jlimit (0, 4, (int) param ("delayDiv"))]);
     }
@@ -796,11 +847,19 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
             case driveBlock: processDrive (num); break;
             case ampBlock:   processAmp (num); break;
             case modBlock:
+            {
                 makeStereo (num);
+                const bool sync = param ("modSync") > 0.5f;
+                if (tapped.exchange (false) && sync)
+                    modulation.restartCycle();
+                constexpr double beats[] = { 4.0, 2.0, 1.0, 0.5, 1.0 / 3.0, 0.25 }; // um ciclo por figura
+                const float syncHz = sync ? (float) (currentBpm.load() / 60.0
+                                               / beats[juce::jlimit (0, 5, juce::roundToInt (param ("modDiv")))]) : 0.0f;
                 modulation.process (work.getWritePointer (0), outs > 1 ? work.getWritePointer (1) : nullptr, num,
                                     param ("modOn") > 0.5f, juce::roundToInt (param ("modType")),
-                                    param ("modRate") / 100.0f, param ("modDepth") / 100.0f, param ("modMix") / 100.0f);
+                                    param ("modRate") / 100.0f, param ("modDepth") / 100.0f, param ("modMix") / 100.0f, syncHz);
                 break;
+            }
             case delayBlock:  processDelay (num, outs > 1); break;
             case reverbBlock: processReverb (num); break;
             default: break;

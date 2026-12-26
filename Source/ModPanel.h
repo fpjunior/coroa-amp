@@ -16,8 +16,8 @@ private:
     static juce::Rectangle<float> modeArea (int type); // na imagem 600x820
 
     CoroaAmpProcessor& processor;
-    juce::Image image;
-    juce::Slider rate, depth, mix;
+    juce::Image image, lever;
+    juce::Slider rate, division, depth, mix;
     using Att = juce::AudioProcessorValueTreeState::SliderAttachment;
-    std::unique_ptr<Att> rateA, depthA, mixA;
+    std::unique_ptr<Att> rateA, divisionA, depthA, mixA;
 };
