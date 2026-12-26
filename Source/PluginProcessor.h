@@ -3,6 +3,9 @@
 #include <juce_dsp/juce_dsp.h>
 #include "CloudReverb.h"
 #include "NamSlot.h"
+#include "TopBoostAmp.h"
+#include "CleanBoutiqueAmp.h"
+#include "BritChimeAmp.h"
 
 class CoroaAmpProcessor final : public juce::AudioProcessor
 {
@@ -82,6 +85,9 @@ private:
     void setCabEnabled (bool);
 
     NamSlot nam;
+    TopBoostAmp topBoost;
+    CleanBoutiqueAmp cleanBoutique;
+    BritChimeAmp britChime;
     static constexpr int tunerSize = 8192;
     std::array<std::atomic<float>, tunerSize> tunerRing {};
     std::atomic<int> tunerWrite { 0 };
