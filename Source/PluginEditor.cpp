@@ -202,14 +202,14 @@ struct CoroaAmpEditor::Impl
     std::unique_ptr<juce::AlertWindow> nameWindow;
 
     std::unique_ptr<DelayPanel> delayPanel;
-    std::unique_ptr<PedalPanel> drivePanel;
+    std::unique_ptr<PedalPanel> compPanel, drivePanel;
     std::unique_ptr<ReverbPanel> reverbPanel;
-    std::array<ChainTile, 6> tiles; // mesma ordem do enum View
+    std::array<ChainTile, 7> tiles; // mesma ordem do enum View
     std::array<Card, CoroaAmpProcessor::numScenes> scenes;
     Card tapCard, tunerCard;
 };
 
-static const char* const onParams[] = { nullptr, "driveOn", "ampOn", "cabOn", "delayOn", "reverbOn" };
+static const char* const onParams[] = { nullptr, "compOn", "driveOn", "ampOn", "cabOn", "delayOn", "reverbOn" };
 
 CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     : AudioProcessorEditor (&p), processor (p), impl (std::make_unique<Impl>())
@@ -272,19 +272,25 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     };
 
     impl->delayPanel = std::make_unique<DelayPanel> (processor);
+    impl->compPanel = std::make_unique<PedalPanel> (processor, art (ArtData::pedal_comp_png, ArtData::pedal_comp_pngSize),
+        "COMP", juce::Colour (0xffffc9c4), "compOn", std::vector<PedalPanel::Knob> {
+            { "compSustain", "SUSTAIN", 162, 142 }, { "compLevel", "LEVEL", 438, 142 },
+            { "compAttack", "ATTACK", 162, 372 }, { "compBlend", "BLEND", 438, 372 } });
     impl->drivePanel = std::make_unique<PedalPanel> (processor, art (ArtData::pedal_drive_png, ArtData::pedal_drive_pngSize),
-        "COROA DRIVE", "driveOn",
-        std::array<PedalPanel::Knob, 3> { { { "drive", "DRIVE" }, { "driveTone", "TONE" }, { "driveLevel", "LEVEL" } } });
+        "DRIVE", juce::Colour (0xffffd27a), "driveOn", std::vector<PedalPanel::Knob> {
+            { "drive", "DRIVE", 162, 160 }, { "driveLevel", "LEVEL", 438, 160 }, { "driveTone", "TONE", 300, 330 } });
+    addChildComponent (*impl->compPanel);
     impl->reverbPanel = std::make_unique<ReverbPanel> (processor);
     addChildComponent (*impl->delayPanel);
     addChildComponent (*impl->drivePanel);
     addChildComponent (*impl->reverbPanel);
 
-    const char* tileNames[] = { "AFINADOR", "DRIVE", "AMP", "CAB", "DELAY", "REVERB" };
-    const juce::Image thumbs[] = { {}, art (ArtData::pedal_drive_png, ArtData::pedal_drive_pngSize), impl->amp,
+    const char* tileNames[] = { "AFINADOR", "COMP", "DRIVE", "AMP", "CAB", "DELAY", "REVERB" };
+    const juce::Image thumbs[] = { {}, art (ArtData::pedal_comp_png, ArtData::pedal_comp_pngSize),
+        art (ArtData::pedal_drive_png, ArtData::pedal_drive_pngSize), impl->amp,
         impl->cabinet, art (ArtData::pedal_delay_png, ArtData::pedal_delay_pngSize),
         art (ArtData::pedal_reverb_png, ArtData::pedal_reverb_pngSize) };
-    for (size_t i = 0; i < 6; ++i)
+    for (size_t i = 0; i < 7; ++i)
     {
         auto& t = impl->tiles[i];
         t.name = tileNames[i];
@@ -303,20 +309,24 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
         t.dotImage = pedal ? impl->lnf.pedalKnob : impl->lnf.knobImage;
         t.dots.push_back ({ x, y, size, processor.apvts.getParameter (id) });
     };
-    const char* driveIds[] = { "drive", "driveTone", "driveLevel" };
-    for (int i = 0; i < 3; ++i)
-        dot (1, 193.0f + 206.0f * (float) i, 352.0f, 130.0f, driveIds[i], false);
+    dot (1, 162, 142, 150, "compSustain", true);
+    dot (1, 438, 142, 150, "compLevel", true);
+    dot (1, 162, 372, 150, "compAttack", true);
+    dot (1, 438, 372, 150, "compBlend", true);
+    dot (2, 162, 160, 150, "drive", true);
+    dot (2, 438, 160, 150, "driveLevel", true);
+    dot (2, 300, 330, 150, "driveTone", true);
     const char* ampIds[] = { "ampGain", "bass", "mid", "treble", "presence", "outputGain" };
     for (int i = 0; i < 6; ++i)
-        dot (2, 225.0f + 90.0f * (float) i, 140.0f, 76.0f, ampIds[i], false);
-    dot (4, 162, 142, 150, "delayTime", true);
-    dot (4, 438, 142, 150, "delayFeedback", true);
-    dot (4, 162, 372, 150, "delayMix", true);
-    dot (4, 438, 372, 150, "delayTone", true);
-    dot (5, 162, 142, 150, "reverbMix", true);
-    dot (5, 438, 142, 150, "reverbSize", true);
-    dot (5, 162, 372, 150, "reverbTone", true);
-    dot (5, 438, 372, 150, "reverbShimmer", true);
+        dot (3, 225.0f + 90.0f * (float) i, 140.0f, 76.0f, ampIds[i], false);
+    dot (5, 162, 142, 150, "delayTime", true);
+    dot (5, 438, 142, 150, "delayFeedback", true);
+    dot (5, 162, 372, 150, "delayMix", true);
+    dot (5, 438, 372, 150, "delayTone", true);
+    dot (6, 162, 142, 150, "reverbMix", true);
+    dot (6, 438, 142, 150, "reverbSize", true);
+    dot (6, 162, 372, 150, "reverbTone", true);
+    dot (6, 438, 372, 150, "reverbShimmer", true);
 
     for (int i = 0; i < CoroaAmpProcessor::numScenes; ++i)
     {
@@ -361,6 +371,7 @@ void CoroaAmpEditor::showView (View next)
     impl->knobs[8].setVisible (view == View::cab);
     impl->labels[8].setVisible (view == View::cab);
     impl->loadIr.setVisible (view == View::cab);
+    impl->compPanel->setVisible (view == View::comp);
     impl->drivePanel->setVisible (view == View::drive);
     impl->delayPanel->setVisible (view == View::delay);
     impl->reverbPanel->setVisible (view == View::reverb);
@@ -396,13 +407,14 @@ void CoroaAmpEditor::refresh()
 
     const juce::String details[] = {
         tuning ? "mudo" : "desligado",
+        juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("compSustain")->load())) + "%",
         juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("drive")->load())) + "%",
         captureName,
         processor.getCabChoice().isEmpty() ? "simples" : "IR",
         juce::String (juce::roundToInt (processor.currentDelayMs.load())) + " ms",
         juce::String (on ("reverbSwell") ? "Swell + " : "") + (on ("reverbType") ? "Cloud " : "Room ")
             + juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("reverbMix")->load())) + "%" };
-    for (size_t i = 0; i < 6; ++i)
+    for (size_t i = 0; i < 7; ++i)
     {
         auto& t = impl->tiles[i];
         t.on = i == 0 ? tuning : on (onParams[i]);
@@ -588,8 +600,8 @@ void CoroaAmpEditor::resized()
     impl->mute.setBounds (top.removeFromLeft (76));
 
     auto chain = chainArea.reduced (60, 0).withTrimmedTop (24);
-    const int gap = 24, w = juce::jmin (108, (chain.getWidth() - 5 * gap) / 6);
-    chain = chain.withSizeKeepingCentre (w * 6 + gap * 5, chain.getHeight());
+    const int gap = 24, w = juce::jmin (108, (chain.getWidth() - 6 * gap) / 7);
+    chain = chain.withSizeKeepingCentre (w * 7 + gap * 6, chain.getHeight());
     for (auto& t : impl->tiles)
     {
         t.setBounds (chain.removeFromLeft (w));
@@ -609,6 +621,7 @@ void CoroaAmpEditor::resized()
         impl->knobs[i].setBounds (col.withSizeKeepingCentre (k, k));
     }
     impl->delayPanel->setBounds (mainArea);
+    impl->compPanel->setBounds (mainArea);
     impl->drivePanel->setBounds (mainArea);
     impl->reverbPanel->setBounds (mainArea);
 
@@ -678,16 +691,16 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     // ligacoes da cadeia: IN -> blocos -> OUT
     const int y = impl->tiles[0].getY() + impl->tiles[0].box().getCentreY();
     g.setColour (goldDim);
-    for (int i = 0; i <= 6; ++i)
+    for (int i = 0; i <= 7; ++i)
     {
         const int from = i == 0 ? impl->tiles[0].getX() - 26 : impl->tiles[(size_t) i - 1].getRight();
-        const int to = i == 6 ? impl->tiles[5].getRight() + 26 : impl->tiles[(size_t) i].getX();
+        const int to = i == 7 ? impl->tiles[6].getRight() + 26 : impl->tiles[(size_t) i].getX();
         g.drawArrow ({ (float) from, (float) y, (float) to, (float) y }, 1.6f, 7.0f, 7.0f);
     }
     g.drawEllipse ((float) impl->tiles[0].getX() - 46.0f, (float) y - 10.0f, 20.0f, 20.0f, 1.6f);
-    g.drawEllipse ((float) impl->tiles[5].getRight() + 26.0f, (float) y - 10.0f, 20.0f, 20.0f, 1.6f);
+    g.drawEllipse ((float) impl->tiles[6].getRight() + 26.0f, (float) y - 10.0f, 20.0f, 20.0f, 1.6f);
 
-    const char* titles[][2] = { { "AFINADOR", "Cromatico" }, { "PEDAL", "Coroa Drive" }, { "AMPLIFICADOR", "Coroa Amp" },
+    const char* titles[][2] = { { "AFINADOR", "Cromatico" }, { "PEDAL", "Coroa Comp" }, { "PEDAL", "Coroa Drive" }, { "AMPLIFICADOR", "Coroa Amp" },
                                 { "CAIXA", "Coroa 2x12" }, { "PEDAL", "Coroa Delay" }, { "PEDAL", "Coroa Verb" } };
     g.setColour (gold);
     g.setFont (juce::FontOptions (12.0f, juce::Font::bold));

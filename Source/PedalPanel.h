@@ -1,14 +1,14 @@
 #pragma once
 #include "PluginProcessor.h"
 
-// Pedal simples: imagem, ate 3 knobs na faixa dourada e um footswitch.
+// Pedal stompbox (drive e compressor): imagem 600x820, knobs e um footswitch.
 class PedalPanel final : public juce::Component
 {
 public:
-    struct Knob { const char* paramId; const char* name; };
+    struct Knob { const char* paramId; const char* name; float x, y; }; // centro na imagem
 
     PedalPanel (CoroaAmpProcessor&, const juce::Image&, const juce::String& title,
-                const char* onParamId, const std::array<Knob, 3>&);
+                juce::Colour accent, const char* onParamId, const std::vector<Knob>&);
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -20,8 +20,9 @@ private:
     CoroaAmpProcessor& processor;
     juce::Image image;
     juce::String title;
+    juce::Colour accent;
     const char* onId;
-    std::array<Knob, 3> info;
-    std::array<juce::Slider, 3> knobs;
-    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 3> attachments;
+    std::vector<Knob> info;
+    juce::OwnedArray<juce::Slider> knobs;
+    juce::OwnedArray<juce::AudioProcessorValueTreeState::SliderAttachment> attachments;
 };

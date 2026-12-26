@@ -71,6 +71,7 @@ juce_add_binary_data(CoroaArt NAMESPACE ArtData HEADER_NAME ArtData.h SOURCES
     assets/img/chave.png
     assets/img/knob_pedal.png
     assets/img/pedal_delay.png
+    assets/img/pedal_comp.png
     assets/img/pedal_drive.png
     assets/img/pedal_reverb.png
     assets/img/fundo.jpg)

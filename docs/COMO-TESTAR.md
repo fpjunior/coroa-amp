@@ -62,7 +62,9 @@ MIX, TONE, FEEDBACK e TIME; **TAP TEMPO** no footswitch direito; **SYNC** usa o 
 (no app sozinho, o do tap) e o TIME passa a escolher a figura; **PING PONG** alterna os lados.
 
 ## Telas de drive e reverb
-Clique em **DRIVE** (DRIVE, TONE, LEVEL) ou **REVERB** (MIX, DECAY, TONE, SHIMMER); o footswitch liga/desliga.
+Clique em **COMP** (SUSTAIN, LEVEL, ATTACK, BLEND), **DRIVE** (DRIVE, LEVEL, TONE) ou **REVERB**
+(MIX, DECAY, TONE, SHIMMER); o footswitch liga/desliga. O compressor fica antes do drive e vem desligado.
+Para clean de worship: SUSTAIN 50, ATTACK 12, BLEND 80.
 
 No reverb, a chave escolhe **ROOM** (sala curta) ou **CLOUD** (ambiência longa e modulada, para worship).
 SHIMMER soma uma oitava acima na cauda e só funciona no CLOUD. No CLOUD a cauda termina sozinha

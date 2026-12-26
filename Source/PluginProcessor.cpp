@@ -12,7 +12,8 @@ const char* const sceneIds[] = { "inputGain", "drive", "driveTone", "driveLevel"
     "treble", "presence", "delayMix", "delayFeedback", "delayTone", "delaySync", "delayDiv", "delayPing",
     "reverbMix", "reverbSize", "reverbTone", "outputGain", "driveOn", "delayOn", "reverbOn", "cabOn", "ampOn", "cabMix",
     "reverbType", "reverbShimmer",
-    "reverbSwell", "swellTime" };
+    "reverbSwell", "swellTime",
+    "compOn", "compSustain", "compAttack", "compLevel", "compBlend" };
 
 struct FactoryScene { float input, drive, bass, mid, treble, presence, delay, reverb, output; };
 constexpr FactoryScene factory[] = {
@@ -76,6 +77,12 @@ void CoroaAmpProcessor::ensureScenes()
                 scene.setProperty ("reverbSwell", 0.0f, nullptr);
                 scene.setProperty ("swellTime", 700.0f, nullptr);
             }
+            for (auto* id : { "compOn", "compSustain", "compAttack", "compLevel", "compBlend" })
+                if (! scene.hasProperty (id))
+                {
+                    auto* p = apvts.getParameter (id);
+                    scene.setProperty (id, p->convertFrom0to1 (p->getDefaultValue()), nullptr);
+                }
         }
         return;
     }
@@ -358,6 +365,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "swellTime", 1 }, "Swell Time",
         juce::NormalisableRange<float> (100.0f, 3000.0f, 10.0f, 0.6f), 700.0f));
+    // compressor entra desligado para nao mudar o som de quem ja usa
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "compOn", 1 }, "Comp On", false));
+    knob ("compSustain", "Comp Sustain", 0.0f, 100.0f, 45.0f);
+    knob ("compAttack", "Comp Attack", 1.0f, 50.0f, 12.0f);
+    knob ("compLevel", "Comp Level", -12.0f, 12.0f, 0.0f);
+    knob ("compBlend", "Comp Blend", 0.0f, 100.0f, 100.0f);
     return { params.begin(), params.end() };
 }
 
@@ -371,6 +385,7 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     cabDry.setSize (1, maxBlockSize);
     swellGain.setSize (1, maxBlockSize);
     swell.prepare (sampleRate);
+    compressor.prepare (sampleRate);
 
     const juce::dsp::ProcessSpec monoSpec { sampleRate, (juce::uint32) maxBlockSize, 1 };
     const juce::dsp::ProcessSpec stereoSpec { sampleRate, (juce::uint32) maxBlockSize, 2 };
@@ -514,7 +529,7 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     outputLevel.store (peak);
 }
 
-// Cadeia: gate -> drive -> amp (NAM) -> caixa (IR) -> EQ -> delay -> reverb -> limiter
+// Cadeia: gate -> compressor -> drive -> amp (NAM) -> caixa (IR) -> EQ -> delay -> reverb -> limiter
 void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, int num)
 {
     auto* x = mono.getWritePointer (0);
@@ -540,6 +555,9 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
     // o swell escuta a guitarra limpa; o ganho entra antes do delay e do reverb
     swell.process (x, swellGain.getWritePointer (0), num,
                    param ("reverbOn") > 0.5f && param ("reverbSwell") > 0.5f, param ("swellTime"));
+
+    compressor.process (x, num, param ("compOn") > 0.5f, param ("compSustain") / 100.0f,
+                        param ("compAttack"), param ("compLevel"), param ("compBlend") / 100.0f);
 
     // ---------- drive com oversampling 4x ----------
     float* channels[] = { x };

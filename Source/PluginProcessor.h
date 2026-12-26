@@ -2,6 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "CloudReverb.h"
+#include "Compressor.h"
 #include "NamSlot.h"
 #include "Swell.h"
 
@@ -101,6 +102,7 @@ private:
     juce::dsp::Reverb reverb;
     CloudReverb cloud;
     Swell swell;
+    Compressor compressor;
     juce::dsp::Limiter<float> limiter;
 
     juce::SmoothedValue<float> inGain, outGain, driveAmount, delayMixS, delaySamples, levelGain;

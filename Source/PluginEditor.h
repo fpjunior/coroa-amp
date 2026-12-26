@@ -6,7 +6,7 @@
 class CoroaAmpEditor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
-    enum class View { tuner, drive, amp, cab, delay, reverb };
+    enum class View { tuner, comp, drive, amp, cab, delay, reverb };
 
     explicit CoroaAmpEditor (CoroaAmpProcessor&);
     ~CoroaAmpEditor() override;
