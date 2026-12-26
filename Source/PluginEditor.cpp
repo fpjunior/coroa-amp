@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "ArtData.h"
 #include "DelayPanel.h"
+#include "PedalPanel.h"
 
 namespace
 {
@@ -173,6 +174,7 @@ struct CoroaAmpEditor::Impl
     juce::Label namName;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<DelayPanel> delayPanel;
+    std::unique_ptr<PedalPanel> drivePanel, reverbPanel;
     ChainBlock inBlock, driveBlock, ampBlock, cabBlock, delayBlock, reverbBlock, outBlock;
     SceneButton sceneButtons[5];
 };
@@ -198,7 +200,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     };
 
     impl->inputA    = setupKnob (impl->input,    impl->inputL,    "INPUT",    "inputGain");
-    impl->gainA     = setupKnob (impl->gain,     impl->gainL,     "GAIN",     "drive");
+    impl->gainA     = setupKnob (impl->gain,     impl->gainL,     "GAIN",     "ampGain");
     impl->bassA     = setupKnob (impl->bass,     impl->bassL,     "BASS",     "bass");
     impl->midA      = setupKnob (impl->mid,      impl->midL,      "MID",      "mid");
     impl->trebleA   = setupKnob (impl->treble,   impl->trebleL,   "TREBLE",   "treble");
@@ -256,8 +258,20 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
 
     impl->delayPanel = std::make_unique<DelayPanel> (processor);
     addChildComponent (*impl->delayPanel);
-    impl->ampBlock.onOpen   = [this] { showDelay (false); };
-    impl->delayBlock.onOpen = [this] { showDelay (true); };
+    impl->drivePanel = std::make_unique<PedalPanel> (processor,
+        juce::ImageCache::getFromMemory (ArtData::pedal_drive_png, ArtData::pedal_drive_pngSize),
+        "COROA DRIVE", "driveOn",
+        std::array<PedalPanel::Knob, 3> { { { "drive", "DRIVE" }, { "driveTone", "TONE" }, { "driveLevel", "LEVEL" } } });
+    impl->reverbPanel = std::make_unique<PedalPanel> (processor,
+        juce::ImageCache::getFromMemory (ArtData::pedal_reverb_png, ArtData::pedal_reverb_pngSize),
+        "COROA VERB", "reverbOn",
+        std::array<PedalPanel::Knob, 3> { { { "reverbMix", "MIX" }, { "reverbSize", "SIZE" }, { "reverbTone", "TONE" } } });
+    addChildComponent (*impl->drivePanel);
+    addChildComponent (*impl->reverbPanel);
+    impl->ampBlock.onOpen    = [this] { showView (View::amp); };
+    impl->driveBlock.onOpen  = [this] { showView (View::drive); };
+    impl->delayBlock.onOpen  = [this] { showView (View::delay); };
+    impl->reverbBlock.onOpen = [this] { showView (View::reverb); };
 
     for (int i = 0; i < 5; ++i)
     {
@@ -361,9 +375,10 @@ void CoroaAmpEditor::chooseCab()
         processor.useEmbeddedIR (irs[id - 2]);
 }
 
-void CoroaAmpEditor::showDelay (bool show)
+void CoroaAmpEditor::showView (View next)
 {
-    delayView = show;
+    view = next;
+    const bool hideAmp = view != View::amp;
     juce::Component* ampControls[] = {
         &impl->gain, &impl->bass, &impl->mid, &impl->treble, &impl->presence, &impl->master,
         &impl->gainL, &impl->bassL, &impl->midL, &impl->trebleL, &impl->presenceL, &impl->masterL,
@@ -371,8 +386,10 @@ void CoroaAmpEditor::showDelay (bool show)
         &impl->delayL, &impl->reverbL, &impl->gateL, &impl->timeL,
         &impl->loadNam, &impl->loadIr, &impl->clearNam, &impl->clearIr, &impl->namName, &impl->cabBox };
     for (auto* c : ampControls)
-        c->setVisible (! show);
-    impl->delayPanel->setVisible (show);
+        c->setVisible (! hideAmp);
+    impl->drivePanel->setVisible (view == View::drive);
+    impl->delayPanel->setVisible (view == View::delay);
+    impl->reverbPanel->setVisible (view == View::reverb);
     repaint();
 }
 
@@ -481,6 +498,8 @@ void CoroaAmpEditor::resized()
     impl->cabBox.setBounds (bottom.reduced (6, 0));
 
     impl->delayPanel->setBounds (ampArea);
+    impl->drivePanel->setBounds (ampArea);
+    impl->reverbPanel->setBounds (ampArea);
 
     // cenas A-E
     auto scenesRow = scenesArea.reduced (28, 12);
@@ -500,8 +519,10 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     for (int i = 0; i < 5; ++i)
         impl->sceneButtons[i].active = (i == currentScene);
 
-    impl->ampBlock.selected   = ! delayView;
-    impl->delayBlock.selected = delayView;
+    impl->ampBlock.selected    = view == View::amp;
+    impl->driveBlock.selected  = view == View::drive;
+    impl->delayBlock.selected  = view == View::delay;
+    impl->reverbBlock.selected = view == View::reverb;
     g.fillAll (bgDark);
     g.drawImage (impl->backImage, getLocalBounds().toFloat(), juce::RectanglePlacement::fillDestination);
 
@@ -556,7 +577,7 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     // ---------- cadeia de sinal ----------
     g.setColour (gold);
     g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-    g.drawText ("CADEIA DE SINAL  (clique em AMP ou DELAY para abrir; no LED para ligar/desligar)",
+    g.drawText ("CADEIA DE SINAL  (clique num bloco para abrir; no LED para ligar/desligar)",
                 chainArea.reduced (28, 4).withHeight (20), juce::Justification::centredLeft, false);
 
     ChainBlock* blocks[7] = { &impl->inBlock, &impl->driveBlock, &impl->ampBlock, &impl->cabBlock,
@@ -576,7 +597,7 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
         g.strokePath (arrow, juce::PathStrokeType (2.0f));
     }
 
-    if (! delayView)
+    if (view == View::amp)
     {
     // ---------- amplificador ----------
     const auto ampBox = ampImageBounds (ampArea);

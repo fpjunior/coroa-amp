@@ -32,8 +32,9 @@ private:
     void chooseFile (bool capture);
     void refreshFileLabels();
     void chooseCab();
-    void showDelay (bool);
-    bool delayView = false;
+    enum class View { amp, drive, delay, reverb };
+    void showView (View);
+    View view = View::amp;
     void setParam (const char* id, float value);
     bool getBoolParam (const char* id) const;
     void toggleBoolParam (const char* id);

@@ -75,7 +75,7 @@ private:
     juce::dsp::Reverb reverb;
     juce::dsp::Limiter<float> limiter;
 
-    juce::SmoothedValue<float> inGain, outGain, driveAmount, delayMixS, delaySamples;
+    juce::SmoothedValue<float> inGain, outGain, driveAmount, delayMixS, delaySamples, levelGain;
     float gateEnv = 0.0f, gateGain = 1.0f;
     std::array<float, 2> delayDamp {};
     int activeInput = 0;

@@ -66,3 +66,7 @@ Captura com caixa incluida (amp + cab) ja abre com o bloco CAB desligado.
 Clique no bloco **DELAY** para abrir o pedal (o LED do bloco liga/desliga); **AMP/EQ** volta ao amp.
 MIX, TONE, FEEDBACK e TIME; **TAP TEMPO** no footswitch direito; **SYNC** usa o andamento da DAW
 (no app sozinho, o do tap) e o TIME passa a escolher a figura; **PING PONG** alterna os lados.
+
+## Telas de drive e reverb
+Clique em **DRIVE** (DRIVE, TONE, LEVEL) ou **REVERB** (MIX, SIZE, TONE); o footswitch liga/desliga.
+O **GAIN** do amp agora e separado do drive: ajusta o volume que entra na captura.

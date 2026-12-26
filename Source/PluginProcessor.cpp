@@ -143,6 +143,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
         juce::StringArray { "1/8", "1/8.", "1/4", "1/4.", "1/2" }, 1));
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "delayPing", 1 }, "Ping Pong", false));
+    auto knob = [&params] (const char* id, const char* name, float low, float high, float initial)
+    {
+        params.push_back (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID { id, 1 }, name, juce::NormalisableRange<float> (low, high, 0.1f), initial));
+    };
+    knob ("ampGain", "Amp Gain", -12.0f, 12.0f, 0.0f);
+    knob ("driveTone", "Drive Tone", 0.0f, 100.0f, 56.0f);
+    knob ("driveLevel", "Drive Level", -12.0f, 12.0f, 0.0f);
+    knob ("reverbSize", "Reverb Size", 0.0f, 100.0f, 50.0f);
+    knob ("reverbTone", "Reverb Tone", 0.0f, 100.0f, 55.0f);
     return { params.begin(), params.end() };
 }
 
@@ -194,13 +204,15 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     limiter.setThreshold (-1.0f);
     limiter.setRelease (80.0f);
 
-    for (auto* v : { &inGain, &outGain, &driveAmount, &delayMixS })
+    for (auto* v : { &inGain, &outGain, &driveAmount, &delayMixS, &levelGain })
         v->reset (sampleRate, 0.03);
     delaySamples.reset (sampleRate, 0.25);
     inGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("inputGain")));
     outGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("outputGain")));
     driveAmount.setCurrentAndTargetValue (param ("drive") / 100.0f);
     delayMixS.setCurrentAndTargetValue (0.0f);
+    levelGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (
+        (param ("driveOn") > 0.5f ? param ("driveLevel") : 0.0f) + param ("ampGain")));
     updateDelayTime();
     delaySamples.setCurrentAndTargetValue ((float) (currentDelayMs.load() * 0.001 * sampleRate));
     gateEnv = 0.0f;
@@ -324,6 +336,14 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
     }
     oversampling.processSamplesDown (block);
 
+    // tone do drive, volume do pedal e GAIN do amp (entrada da captura)
+    *driveTone.coefficients = juce::dsp::IIR::ArrayCoefficients<float>::makeLowPass (
+        currentSampleRate * 4.0, (float) (1500.0 * std::pow (10.0, param ("driveTone") / 100.0)));
+    levelGain.setTargetValue (juce::Decibels::decibelsToGain (
+        (driveOn ? param ("driveLevel") : 0.0f) + param ("ampGain")));
+    for (int i = 0; i < num; ++i)
+        x[i] *= levelGain.getNextValue();
+
     // ---------- amp: captura NAM ou pre-amp embutido ----------
     if (! nam.process (x, num))
         for (int i = 0; i < num; ++i)
@@ -387,8 +407,8 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
 
     const float mix = param ("reverbOn") > 0.5f ? param ("reverbMix") / 100.0f : 0.0f;
     juce::dsp::Reverb::Parameters rv;
-    rv.roomSize = 0.55f + mix * 0.35f;
-    rv.damping  = 0.45f;
+    rv.roomSize = 0.45f + param ("reverbSize") / 100.0f * 0.5f;
+    rv.damping  = 1.0f - param ("reverbTone") / 100.0f;
     rv.width    = 1.0f;
     rv.wetLevel = mix * 0.35f;
     rv.dryLevel = 0.5f; // juce::Reverb multiplica o dry por 2
