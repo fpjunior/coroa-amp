@@ -17,10 +17,9 @@ const juce::Colour ledGreen  { 0xff57e389 };
 struct CoroaLookAndFeel final : juce::LookAndFeel_V4
 {
     const juce::Image knobImage = juce::ImageCache::getFromMemory (ArtData::knob_png, ArtData::knob_pngSize);
-    const juce::Image creamKnob = juce::ImageCache::getFromMemory (ArtData::knob_creme_png, ArtData::knob_creme_pngSize);
     void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
                            float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
-                           juce::Slider& s) override
+                           juce::Slider&) override
     {
         auto bounds = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height).reduced (2.0f);
         const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
@@ -39,9 +38,8 @@ struct CoroaLookAndFeel final : juce::LookAndFeel_V4
         g.strokePath (value, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
         // knob renderizado, girando (o ponteiro da imagem aponta para cima)
-        const bool creamStyle = (bool) s.getProperties()["creme"]; // knob claro do cabecote
-        const auto& picture = creamStyle ? creamKnob : knobImage;
-        const float size = radius * (creamStyle ? 2.05f : 1.72f);
+        const auto& picture = knobImage;
+        const float size = radius * 1.72f;
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
         g.drawImageTransformed (picture,
             juce::AffineTransform::scale (size / (float) picture.getWidth())
@@ -155,10 +153,10 @@ juce::Rectangle<float> fit (juce::Rectangle<int> area, float w, float h)
     return juce::Rectangle<float> (w * s, h * s).withCentre (space.getCentre());
 }
 
-// Posicao dentro da imagem do cabecote (1200x520)
+// Posicao dentro da imagem do cabecote (1040x479)
 juce::Rectangle<int> onAmp (juce::Rectangle<float> amp, float x, float y, float w, float h)
 {
-    const float s = amp.getWidth() / 1200.0f;
+    const float s = amp.getWidth() / 1040.0f;
     return juce::Rectangle<float> (amp.getX() + x * s, amp.getY() + y * s, w * s, h * s).toNearestInt();
 }
 } // namespace
@@ -215,9 +213,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
         impl->attachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (processor.apvts, ids[i], s);
         auto& l = impl->labels[i];
         l.setText (names[i], juce::dontSendNotification);
-        l.setColour (juce::Label::textColourId, cream);
-        if (i < 6)
-            s.getProperties().set ("creme", true);
+        l.setColour (juce::Label::textColourId, i < 6 ? juce::Colour (0xff241a08) : cream);
         l.setFont (juce::FontOptions (12.0f, juce::Font::bold));
         l.setJustificationType (juce::Justification::centred);
         addAndMakeVisible (l);
@@ -561,14 +557,14 @@ void CoroaAmpEditor::resized()
 
     impl->power.setBounds (titleArea.withTrimmedLeft (titleArea.getWidth() - 150).reduced (20, 8));
 
-    const auto amp = fit (mainArea, 1200.0f, 520.0f);
-    auto panel = onAmp (amp, 162, 98, 864, 154);
+    const auto amp = fit (mainArea, 1040.0f, 479.0f);
+    auto panel = onAmp (amp, 180, 81, 540, 101);
     const int column = panel.getWidth() / 6;
     for (size_t i = 0; i < 6; ++i)
     {
         auto col = panel.removeFromLeft (column);
         impl->labels[i].setBounds (col.removeFromTop (16));
-        const int k = juce::jmin (col.getWidth(), col.getHeight(), 96);
+        const int k = juce::jmin (col.getWidth(), col.getHeight(), 84);
         impl->knobs[i].setBounds (col.withSizeKeepingCentre (k, k));
     }
     impl->delayPanel->setBounds (mainArea);
@@ -662,7 +658,7 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
     if (view == View::amp)
     {
-        const auto amp = fit (mainArea, 1200.0f, 520.0f);
+        const auto amp = fit (mainArea, 1040.0f, 479.0f);
         g.drawImage (impl->amp, amp);
     }
     else if (view == View::cab)
