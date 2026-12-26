@@ -138,22 +138,8 @@ void DelayPanel::mouseDown (const juce::MouseEvent& e)
 {
     const auto p = e.position;
     if (onPedal (95, 555, 125, 125).contains (p))        set ("delayOn", isOn ("delayOn") ? 0.0f : 1.0f);
-    else if (onPedal (576, 555, 125, 125).contains (p))  tap();
+    else if (onPedal (576, 555, 125, 125).contains (p))  processor.tap();
     else if (onPedal (507, 135, 100, 112).contains (p))  set ("delaySync", isOn ("delaySync") ? 0.0f : 1.0f);
     else if (onPedal (613, 135, 100, 112).contains (p))  set ("delayPing", isOn ("delayPing") ? 0.0f : 1.0f);
     repaint();
-}
-
-// Media dos ultimos toques; cada toque vale uma seminima.
-void DelayPanel::tap()
-{
-    const double now = juce::Time::getMillisecondCounterHiRes();
-    const double gap = now - lastTap;
-    lastTap = now;
-    if (gap > 2000.0) { taps.clear(); return; }
-    taps.add (gap);
-    if (taps.size() > 3) taps.remove (0);
-    double sum = 0.0;
-    for (auto t : taps) sum += t;
-    set ("delayTime", (float) juce::jlimit (60.0, 1200.0, sum / taps.size()));
 }

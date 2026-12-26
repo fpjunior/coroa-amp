@@ -7,6 +7,20 @@
 
 namespace
 {
+// Parametros que cada cena guarda (o tempo do delay e global).
+const char* const sceneIds[] = { "inputGain", "drive", "driveTone", "driveLevel", "ampGain", "bass", "mid",
+    "treble", "presence", "delayMix", "delayFeedback", "delayTone", "delaySync", "delayDiv", "delayPing",
+    "reverbMix", "reverbSize", "reverbTone", "outputGain", "driveOn", "delayOn", "reverbOn", "cabOn", "ampOn" };
+
+struct FactoryScene { float input, drive, bass, mid, treble, presence, delay, reverb, output; };
+constexpr FactoryScene factory[] = {
+    { 0.0f,  5.0f, 2.0f,  0.0f, 3.0f, 2.0f, 25.0f, 35.0f,  0.0f },  // CLEAN
+    { 2.0f, 28.0f, 1.0f,  2.0f, 2.0f, 1.0f, 12.0f, 18.0f, -2.0f },  // CRUNCH
+    { 3.0f, 45.0f, 1.0f,  3.0f, 2.0f, 2.0f, 15.0f, 20.0f, -3.0f },  // DRIVE
+    { 0.0f,  8.0f, 2.0f, -1.0f, 3.0f, 3.0f, 45.0f, 60.0f, -1.0f },  // AMBIENTE
+    { 6.0f, 65.0f, 0.0f,  5.0f, 3.0f, 3.0f, 35.0f, 25.0f, -4.0f },  // SOLO
+};
+
 struct Embedded { juce::String name; const char* data = nullptr; int size = 0; };
 
 juce::Array<Embedded> embeddedFiles (const juce::String& extension)
@@ -37,6 +51,158 @@ CoroaAmpProcessor::CoroaAmpProcessor()
     // Ja abre com a captura embutida, se houver
     if (loadDefaultCapture().wasOk())
         setCabEnabled (! nam.includesCab());
+    ensureScenes();
+}
+
+// Cria as cenas de fabrica quando o estado (novo ou antigo) nao tem cenas.
+void CoroaAmpProcessor::ensureScenes()
+{
+    if (apvts.state.getChildWithName ("SCENES").isValid())
+        return;
+    juce::ValueTree scenes ("SCENES");
+    for (const auto& f : factory)
+    {
+        juce::ValueTree scene ("SCENE");
+        for (auto* id : sceneIds)
+        {
+            auto* p = apvts.getParameter (id);
+            scene.setProperty (id, p->convertFrom0to1 (p->getDefaultValue()), nullptr);
+        }
+        const std::pair<const char*, float> values[] = { { "inputGain", f.input }, { "drive", f.drive },
+            { "bass", f.bass }, { "mid", f.mid }, { "treble", f.treble }, { "presence", f.presence },
+            { "delayMix", f.delay }, { "reverbMix", f.reverb }, { "outputGain", f.output },
+            { "cabOn", nam.includesCab() ? 0.0f : 1.0f } };
+        for (const auto& v : values)
+            scene.setProperty (v.first, v.second, nullptr);
+        scenes.appendChild (scene, nullptr);
+    }
+    apvts.state.appendChild (scenes, nullptr);
+}
+
+int CoroaAmpProcessor::getCurrentScene() const
+{
+    return juce::jlimit (0, numScenes - 1, (int) apvts.state.getProperty ("scene", 0));
+}
+
+void CoroaAmpProcessor::applyScene (int index)
+{
+    ensureScenes();
+    const auto scene = apvts.state.getChildWithName ("SCENES").getChild (index);
+    apvts.state.setProperty ("scene", index, nullptr);
+    for (auto* id : sceneIds)
+        if (scene.hasProperty (id))
+            if (auto* p = apvts.getParameter (id))
+                p->setValueNotifyingHost (p->convertTo0to1 ((float) scene.getProperty (id)));
+}
+
+void CoroaAmpProcessor::storeScene (int index)
+{
+    ensureScenes();
+    auto scene = apvts.state.getChildWithName ("SCENES").getChild (index);
+    for (auto* id : sceneIds)
+        scene.setProperty (id, param (id), nullptr);
+}
+
+juce::File CoroaAmpProcessor::presetFolder()
+{
+    auto root = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+   #if JUCE_MAC
+    root = root.getChildFile ("Application Support");
+   #endif
+    return root.getChildFile ("Kralinfo/Coroa Amp/Presets");
+}
+
+juce::Array<juce::File> CoroaAmpProcessor::presetFiles()
+{
+    auto files = presetFolder().findChildFiles (juce::File::findFiles, false, "*.coroa");
+    files.sort();
+    return files;
+}
+
+juce::Result CoroaAmpProcessor::savePreset (const juce::String& name)
+{
+    const auto clean = juce::File::createLegalFileName (name.trim());
+    if (clean.isEmpty())
+        return juce::Result::fail ("Digite um nome para o preset.");
+    if (presetFolder().createDirectory().failed())
+        return juce::Result::fail ("Nao consegui criar a pasta de presets.");
+    storeScene (getCurrentScene());
+    apvts.state.setProperty ("presetName", clean, nullptr);
+    juce::MemoryBlock data;
+    getStateInformation (data);
+    if (! presetFolder().getChildFile (clean + ".coroa").replaceWithData (data.getData(), data.getSize()))
+        return juce::Result::fail ("Nao consegui salvar o preset.");
+    return juce::Result::ok();
+}
+
+juce::Result CoroaAmpProcessor::loadPreset (const juce::File& file)
+{
+    juce::MemoryBlock data;
+    if (! file.loadFileAsData (data) || getXmlFromBinary (data.getData(), (int) data.getSize()) == nullptr)
+        return juce::Result::fail ("Preset invalido: " + file.getFileName());
+    setStateInformation (data.getData(), (int) data.getSize());
+    apvts.state.setProperty ("presetName", file.getFileNameWithoutExtension(), nullptr);
+    return juce::Result::ok();
+}
+
+// Media dos ultimos toques; cada toque vale uma seminima.
+void CoroaAmpProcessor::tap()
+{
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    const double gap = now - lastTap;
+    lastTap = now;
+    if (gap > 2000.0) { taps.clear(); return; }
+    taps.add (gap);
+    if (taps.size() > 3) taps.remove (0);
+    double sum = 0.0;
+    for (auto t : taps) sum += t;
+    if (auto* p = apvts.getParameter ("delayTime"))
+        p->setValueNotifyingHost (p->convertTo0to1 ((float) juce::jlimit (60.0, 1200.0, sum / taps.size())));
+}
+
+// Afinador: metodo YIN sobre o sinal limpo de entrada (roda na thread da interface).
+float CoroaAmpProcessor::detectPitch() const
+{
+    const int step = currentSampleRate > 60000.0 ? 2 : 1;
+    const double rate = currentSampleRate / step;
+    constexpr int window = 2048;
+    const int maxLag = juce::jmin (900, (int) (rate / 60.0)), minLag = (int) (rate / 1000.0);
+    std::vector<float> x ((size_t) (window + maxLag));
+    int read = tunerWrite.load() - (int) x.size() * step;
+    double energy = 0.0;
+    for (auto& v : x)
+    {
+        v = tunerRing[(size_t) (read & (tunerSize - 1))].load (std::memory_order_relaxed);
+        read += step;
+        energy += v * v;
+    }
+    if (std::sqrt (energy / (double) x.size()) < 0.004)
+        return 0.0f;
+
+    std::vector<double> d ((size_t) maxLag + 1, 1.0);
+    double running = 0.0;
+    for (int lag = 1; lag <= maxLag; ++lag)
+    {
+        double sum = 0.0;
+        for (int i = 0; i < window; ++i)
+        {
+            const double diff = x[(size_t) i] - x[(size_t) (i + lag)];
+            sum += diff * diff;
+        }
+        running += sum;
+        d[(size_t) lag] = running > 0.0 ? sum * lag / running : 1.0;
+    }
+    for (int lag = juce::jmax (2, minLag); lag < maxLag; ++lag)
+        if (d[(size_t) lag] < 0.15)
+        {
+            while (lag + 1 < maxLag && d[(size_t) lag + 1] < d[(size_t) lag])
+                ++lag;
+            const double a = d[(size_t) lag - 1], b = d[(size_t) lag], c = d[(size_t) lag + 1];
+            const double bend = a - 2.0 * b + c;
+            const double shift = std::abs (bend) > 1.0e-12 ? 0.5 * (a - c) / bend : 0.0;
+            return (float) (rate / (lag + shift));
+        }
+    return 0.0f;
 }
 
 juce::StringArray CoroaAmpProcessor::embeddedIRs()
@@ -148,6 +314,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
         params.push_back (std::make_unique<juce::AudioParameterFloat> (
             juce::ParameterID { id, 1 }, name, juce::NormalisableRange<float> (low, high, 0.1f), initial));
     };
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "ampOn", 1 }, "Amp On", true));
     knob ("ampGain", "Amp Gain", -12.0f, 12.0f, 0.0f);
     knob ("driveTone", "Drive Tone", 0.0f, 100.0f, 56.0f);
     knob ("driveLevel", "Drive Level", -12.0f, 12.0f, 0.0f);
@@ -279,12 +447,25 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         activeInput = 0;
 
     inputLevel.store (buffer.getMagnitude (activeInput, 0, total));
+    {
+        const auto* in = buffer.getReadPointer (activeInput);
+        int w = tunerWrite.load (std::memory_order_relaxed);
+        for (int i = 0; i < total; ++i)
+            tunerRing[(size_t) (w++ & (tunerSize - 1))].store (in[i], std::memory_order_relaxed);
+        tunerWrite.store (w & (tunerSize - 1));
+    }
     updateTone();
     updateDelayTime();
 
     // Alguns hosts mandam blocos maiores que o prometido: processa em fatias.
     for (int start = 0; start < total; start += maxBlockSize)
         processChunk (buffer, start, juce::jmin (maxBlockSize, total - start));
+
+    // mute (e afinador): rampa curta para nao estalar
+    const float target = muted.load() || tuning.load() ? 0.0f : 1.0f;
+    const float end = muteGain + juce::jlimit (-0.25f, 0.25f, target - muteGain);
+    buffer.applyGainRamp (0, total, muteGain, end);
+    muteGain = end;
 
     float peak = buffer.getMagnitude (0, 0, total);
     if (buffer.getNumChannels() > 1)
@@ -345,7 +526,7 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
         x[i] *= levelGain.getNextValue();
 
     // ---------- amp: captura NAM ou pre-amp embutido ----------
-    if (! nam.process (x, num))
+    if (param ("ampOn") > 0.5f && ! nam.process (x, num))
         for (int i = 0; i < num; ++i)
         {
             const float s = ampTight.processSample (x[i]);
@@ -514,6 +695,7 @@ void CoroaAmpProcessor::setStateInformation (const void* data, int sizeInBytes)
             }
             else if (ir == juce::File() || loadCabIR (ir).failed())
                 userIR = false;
+            ensureScenes();
         }
 }
 

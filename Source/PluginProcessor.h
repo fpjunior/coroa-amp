@@ -53,16 +53,40 @@ public:
     juce::Result useEmbeddedIR (const juce::String& name);
     juce::String getCabChoice() const { return apvts.state.getProperty ("irPath").toString(); }
 
+    // Cenas A-E (ficam no estado: vao junto no projeto e no preset)
+    static constexpr int numScenes = 5;
+    void applyScene (int);
+    void storeScene (int);
+    int getCurrentScene() const;
+
+    // Presets em arquivo
+    static juce::File presetFolder();
+    static juce::Array<juce::File> presetFiles();
+    juce::Result savePreset (const juce::String& name);
+    juce::Result loadPreset (const juce::File&);
+    juce::String getPresetName() const { return apvts.state.getProperty ("presetName").toString(); }
+
+    void tap();                    // tap tempo do delay
+    float detectPitch() const;     // Hz, ou 0 sem nota clara
+    std::atomic<bool> muted { false }, tuning { false };
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     float param (const char* id) const { return apvts.getRawParameterValue (id)->load(); }
     void processChunk (juce::AudioBuffer<float>&, int start, int num);
     void updateTone();
     void updateDelayTime();
+    void ensureScenes();
     juce::Result loadDefaultCapture();
     void setCabEnabled (bool);
 
     NamSlot nam;
+    static constexpr int tunerSize = 8192;
+    std::array<std::atomic<float>, tunerSize> tunerRing {};
+    std::atomic<int> tunerWrite { 0 };
+    float muteGain = 1.0f;
+    double lastTap = 0.0;
+    juce::Array<double> taps;
     juce::dsp::Convolution cab;
     std::atomic<bool> userIR { false };
 

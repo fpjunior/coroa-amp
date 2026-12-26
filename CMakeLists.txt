@@ -64,6 +64,7 @@ target_link_libraries(CoroaAmp PRIVATE
 # Imagens da interface
 juce_add_binary_data(CoroaArt NAMESPACE ArtData HEADER_NAME ArtData.h SOURCES
     assets/img/amp.png
+    assets/img/cab.png
     assets/img/knob.png
     assets/img/pedal_delay.png
     assets/img/pedal_drive.png

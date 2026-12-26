@@ -41,12 +41,6 @@ Se sair som só de um lado, confira o canal de entrada ativo no passo 3.
 Me manda o erro exatamente como apareceu (print ou texto do terminal)
 que a gente resolve junto.
 
-## Interface v2
-- **Cadeia de sinal** (topo): clique em DRIVE, DELAY ou REVERB para ligar/desligar o pedal (LED apaga quando desligado).
-- **Amplificador** (centro): GAIN, BASS, MID, TREBLE, PRESENCE e MASTER nos knobs do painel; arraste na vertical. DELAY e REVERB ficam nos knobs das laterais; INPUT no canto superior direito.
-- **Cenas A-E** (embaixo): CLEAN, CRUNCH, DRIVE, AMBIENTE e SOLO aplicam o timbre completo com um clique.
-- Medidores IN/OUT no topo: se o IN nao mexer, o sinal nao esta chegando ao plugin.
-
 ## Capturas NAM e IR de caixa
 - **Carregar captura (.nam)**: substitui o amp embutido. Use a interface de audio na taxa da captura (normalmente **48000 Hz**); o plugin avisa se estiver diferente.
 - **Carregar caixa (IR)**: arquivo .wav/.aif de ate 2 s. Se a captura ja inclui caixa ("full rig"), desligue o bloco **CAB** na cadeia.
@@ -70,3 +64,10 @@ MIX, TONE, FEEDBACK e TIME; **TAP TEMPO** no footswitch direito; **SYNC** usa o 
 ## Telas de drive e reverb
 Clique em **DRIVE** (DRIVE, TONE, LEVEL) ou **REVERB** (MIX, SIZE, TONE); o footswitch liga/desliga.
 O **GAIN** do amp agora e separado do drive: ajusta o volume que entra na captura.
+
+## Presets, cenas e afinador
+- **Presets:** toque no nome para escolher, criar ou excluir; setas navegam.
+- **Cenas A-E:** ajuste o som e clique em **SALVAR** para gravar na cena atual. Trocar de cena ou preset sem salvar descarta os ajustes.
+- **MUTE** corta a saida. **AFINADOR** (bloco ou cartao) afina com a saida muda.
+- **TAP** marca o tempo do delay.
+- Presets ficam em `~/Library/Application Support/Kralinfo/Coroa Amp/Presets`.

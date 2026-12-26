@@ -11,7 +11,6 @@ const juce::Colour panelMid  { 0xff1a3527 };
 const juce::Colour gold      { 0xffd4af37 };
 const juce::Colour goldDim   { 0xff9a7f2e };
 const juce::Colour cream     { 0xfff2ead2 };
-const juce::Colour leather   { 0xff3d2b1a };
 const juce::Colour ledGreen  { 0xff57e389 };
 
 // Knob estilo amp: corpo escuro, anel dourado de valor, ponteiro creme.
@@ -48,321 +47,376 @@ struct CoroaLookAndFeel final : juce::LookAndFeel_V4
     }
 };
 
-// Bloco da cadeia de sinal: pedal/amp em miniatura, clicavel p/ ligar/desligar.
-struct ChainBlock final : juce::Component
+
+juce::Image art (const char* data, int size) { return juce::ImageCache::getFromMemory (data, size); }
+
+// Bloco da cadeia: miniatura, botao de ligar, LED, nome e detalhe.
+struct ChainTile final : juce::Component
 {
-    juce::String name;
-    juce::Colour body;
-    bool toggleable = false;
-    bool on = true;
-    std::function<void()> onClick;
-    std::function<void()> onOpen; // bloco com tela propria: corpo abre, LED liga/desliga
-    bool selected = false;
+    juce::String name, detail;
+    juce::Image image;
+    bool canToggle = true, on = true, selected = false;
+    std::function<void()> onOpen, onToggle;
+
+    juce::Rectangle<int> box() const { return getLocalBounds().withTrimmedBottom (34).reduced (3); }
 
     void mouseDown (const juce::MouseEvent& e) override
     {
-        if (onOpen != nullptr && (! toggleable || e.y > 28))
+        if (canToggle && onToggle != nullptr && juce::Rectangle<int> (box().getX(), box().getY(), 26, 26).contains (e.getPosition()))
+            onToggle();
+        else if (onOpen != nullptr)
             onOpen();
-        else if (toggleable && onClick != nullptr)
-            onClick();
     }
 
     void paint (juce::Graphics& g) override
     {
-        auto area = getLocalBounds().toFloat().reduced (3.0f);
-        const float alpha = on ? 1.0f : 0.38f;
+        const auto b = box().toFloat();
+        g.setColour (panelDark);
+        g.fillRoundedRectangle (b, 9.0f);
+        g.setColour (selected ? gold : cream.withAlpha (0.16f));
+        g.drawRoundedRectangle (b, 9.0f, selected ? 2.2f : 1.0f);
 
-        // sombra + corpo do pedal
-        g.setColour (juce::Colours::black.withAlpha (0.45f));
-        g.fillRoundedRectangle (area.translated (0.0f, 3.0f), 8.0f);
-        juce::ColourGradient grad (body.brighter (0.25f).withAlpha (alpha), area.getTopLeft(),
-                                   body.darker (0.35f).withAlpha (alpha), area.getBottomRight(), false);
-        g.setGradientFill (grad);
-        g.fillRoundedRectangle (area, 8.0f);
-        g.setColour ((on ? gold : goldDim).withAlpha (alpha));
-        g.drawRoundedRectangle (area, 8.0f, 1.4f);
-        if (selected)
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.setOpacity (on ? 1.0f : 0.35f);
+        if (image.isValid())
+            g.drawImage (image, b.reduced (10.0f, 9.0f), juce::RectanglePlacement::centred);
+        else // afinador: mostrador desenhado
         {
-            g.setColour (cream);
-            g.drawRoundedRectangle (area.expanded (2.0f), 10.0f, 2.0f);
+            const auto c = juce::Point<float> (b.getCentreX(), b.getBottom() - 18.0f);
+            juce::Path dial;
+            dial.addCentredArc (c.x, c.y, 24.0f, 24.0f, 0.0f, -1.2f, 1.2f, true);
+            g.setColour (cream.withAlpha (on ? 0.9f : 0.4f));
+            g.strokePath (dial, juce::PathStrokeType (2.0f));
+            g.drawLine (c.x, c.y, c.x, c.y - 28.0f, 2.0f);
+            g.fillEllipse (c.x - 3.0f, c.y - 3.0f, 6.0f, 6.0f);
+        }
+        g.setOpacity (1.0f);
+
+        if (canToggle)
+        {
+            const juce::Point<float> p (b.getX() + 11.0f, b.getY() + 12.0f);
+            juce::Path power;
+            power.addCentredArc (p.x, p.y, 5.0f, 5.0f, 0.0f, 0.7f, 5.6f, true);
+            power.startNewSubPath (p.x, p.y - 7.0f);
+            power.lineTo (p.x, p.y - 1.0f);
+            g.setColour (on ? ledGreen : cream.withAlpha (0.4f));
+            g.strokePath (power, juce::PathStrokeType (1.6f));
+            g.fillEllipse (b.getRight() - 13.0f, b.getY() + 8.0f, 6.0f, 6.0f);
         }
 
-        // LED
-        auto led = juce::Rectangle<float> (9.0f, 9.0f).withCentre ({ area.getCentreX(), area.getY() + 13.0f });
-        g.setColour (on ? ledGreen : juce::Colour (0xff33513f));
-        g.fillEllipse (led);
-        if (on)
-        {
-            g.setColour (ledGreen.withAlpha (0.25f));
-            g.fillEllipse (led.expanded (4.0f));
-        }
-
-        // mini-knobs decorativos
-        for (int i = 0; i < 3; ++i)
-        {
-            auto k = juce::Rectangle<float> (13.0f, 13.0f)
-                         .withCentre ({ area.getCentreX() + (float) (i - 1) * 22.0f, area.getCentreY() - 2.0f });
-            g.setColour (juce::Colour (0xff111111).withAlpha (alpha));
-            g.fillEllipse (k);
-            g.setColour (cream.withAlpha (0.75f * alpha));
-            g.drawEllipse (k, 1.0f);
-        }
-
-        // footswitch
-        auto sw = juce::Rectangle<float> (15.0f, 15.0f)
-                      .withCentre ({ area.getCentreX(), area.getBottom() - 30.0f });
-        g.setColour (juce::Colour (0xffc9c9c9).withAlpha (alpha));
-        g.fillEllipse (sw);
-        g.setColour (juce::Colour (0xff666666).withAlpha (alpha));
-        g.drawEllipse (sw, 1.2f);
-
-        g.setColour (cream.withAlpha (alpha));
+        g.setColour (cream.withAlpha (on ? 1.0f : 0.5f));
         g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-        g.drawText (name, getLocalBounds().removeFromBottom (19).withTrimmedBottom (2), juce::Justification::centred, false);
+        g.drawText (name, 0, getHeight() - 33, getWidth(), 16, juce::Justification::centred);
+        g.setColour (goldDim.brighter (0.4f));
+        g.setFont (juce::FontOptions (11.0f));
+        g.drawText (detail, 0, getHeight() - 17, getWidth(), 14, juce::Justification::centred);
     }
 };
 
-struct SceneButton final : juce::Component
+// Cartao de baixo: cenas, tap tempo e afinador.
+struct Card final : juce::Component
 {
-    juce::String letter, name;
+    juce::String mark, title, detail;
     bool active = false;
     std::function<void()> onClick;
 
-    void mouseDown (const juce::MouseEvent&) override
-    {
-        if (onClick != nullptr)
-            onClick();
-    }
+    void mouseDown (const juce::MouseEvent&) override { if (onClick) onClick(); }
 
     void paint (juce::Graphics& g) override
     {
-        auto area = getLocalBounds().toFloat().reduced (3.0f);
+        const auto b = getLocalBounds().toFloat().reduced (4.0f);
         g.setColour (active ? panelMid : panelDark);
-        g.fillRoundedRectangle (area, 10.0f);
-        g.setColour (active ? gold : goldDim.withAlpha (0.45f));
-        g.drawRoundedRectangle (area, 10.0f, active ? 2.2f : 1.1f);
-
-        auto circle = juce::Rectangle<float> (34.0f, 34.0f)
-                          .withCentre ({ area.getCentreX(), area.getY() + 30.0f });
-        g.setColour (active ? gold : juce::Colours::transparentBlack);
-        if (active) g.fillEllipse (circle);
-        g.setColour (active ? bgDark : gold);
+        g.fillRoundedRectangle (b, 10.0f);
+        g.setColour (active ? gold : cream.withAlpha (0.14f));
+        g.drawRoundedRectangle (b, 10.0f, active ? 2.0f : 1.0f);
+        const auto circle = juce::Rectangle<float> (30.0f, 30.0f).withCentre ({ b.getCentreX(), b.getY() + 22.0f });
+        g.setColour (active ? gold : goldDim);
         g.drawEllipse (circle, 1.6f);
-        g.setFont (juce::FontOptions (17.0f, juce::Font::bold));
-        g.drawText (letter, circle, juce::Justification::centred, false);
-
-        g.setColour (active ? cream : cream.withAlpha (0.75f));
+        g.setFont (juce::FontOptions (mark.length() > 1 ? 10.0f : 15.0f, juce::Font::bold));
+        g.drawText (mark, circle, juce::Justification::centred);
+        g.setColour (cream);
         g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-        g.drawText (name, getLocalBounds().withTrimmedTop ((int) area.getHeight() - 30),
-                    juce::Justification::centred, false);
+        g.drawText (title, 0, 45, getWidth(), 18, juce::Justification::centred);
+        g.setColour (cream.withAlpha (0.55f));
+        g.setFont (juce::FontOptions (11.0f));
+        g.drawText (detail, 0, 64, getWidth(), 14, juce::Justification::centred);
     }
 };
+
+const char* const sceneNames[] = { "CLEAN", "CRUNCH", "DRIVE", "AMBIENTE", "SOLO" };
+
+juce::Rectangle<float> fit (juce::Rectangle<int> area, float w, float h)
+{
+    const auto space = area.reduced (8, 4).toFloat();
+    const float s = juce::jmin (space.getWidth() / w, space.getHeight() / h);
+    return juce::Rectangle<float> (w * s, h * s).withCentre (space.getCentre());
+}
+
+// Posicao dentro da imagem do cabecote (1040x479)
+juce::Rectangle<int> onAmp (juce::Rectangle<float> amp, float x, float y, float w, float h)
+{
+    const float s = amp.getWidth() / 1040.0f;
+    return juce::Rectangle<float> (amp.getX() + x * s, amp.getY() + y * s, w * s, h * s).toNearestInt();
+}
 } // namespace
 
 struct CoroaAmpEditor::Impl
 {
     CoroaLookAndFeel lnf;
-    juce::Slider input, gain, bass, mid, treble, presence, master, delay, reverb, gate, time;
-    juce::Label inputL, gainL, bassL, midL, trebleL, presenceL, masterL, delayL, reverbL, gateL, timeL;
-    using Att = juce::AudioProcessorValueTreeState::SliderAttachment;
-    std::unique_ptr<Att> inputA, gainA, bassA, midA, trebleA, presenceA, masterA, delayA, reverbA, gateA, timeA;
-    juce::TextButton loadNam { "Carregar captura (.nam)" }, loadIr { "Carregar caixa (IR)" };
-    juce::ComboBox cabBox;
-    juce::Image ampImage = juce::ImageCache::getFromMemory (ArtData::amp_png, ArtData::amp_pngSize);
-    juce::Image backImage = juce::ImageCache::getFromMemory (ArtData::fundo_jpg, ArtData::fundo_jpgSize);
-    juce::TextButton clearNam { "X" }, clearIr { "X" };
+    juce::Image amp = art (ArtData::amp_png, ArtData::amp_pngSize);
+    juce::Image cabinet = art (ArtData::cab_png, ArtData::cab_pngSize);
+    juce::Image back = art (ArtData::fundo_jpg, ArtData::fundo_jpgSize);
+
+    // amp: GAIN BASS MID TREBLE PRESENCE MASTER; barra: INPUT GATE
+    std::array<juce::Slider, 8> knobs;
+    std::array<juce::Label, 8> labels;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 8> attachments;
+
+    juce::TextButton prev { "<" }, next { ">" }, preset, saveButton { "SALVAR" }, mute { "MUTE" }, power;
+    juce::TextButton loadNam { "Carregar captura" }, clearNam { "X" }, loadIr { "Carregar IR" };
     juce::Label namName;
+    juce::ComboBox cabBox;
     std::unique_ptr<juce::FileChooser> chooser;
+    std::unique_ptr<juce::AlertWindow> nameWindow;
+
     std::unique_ptr<DelayPanel> delayPanel;
     std::unique_ptr<PedalPanel> drivePanel, reverbPanel;
-    ChainBlock inBlock, driveBlock, ampBlock, cabBlock, delayBlock, reverbBlock, outBlock;
-    SceneButton sceneButtons[5];
+    std::array<ChainTile, 6> tiles; // mesma ordem do enum View
+    std::array<Card, CoroaAmpProcessor::numScenes> scenes;
+    Card tapCard, tunerCard;
 };
+
+static const char* const onParams[] = { nullptr, "driveOn", "ampOn", "cabOn", "delayOn", "reverbOn" };
 
 CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     : AudioProcessorEditor (&p), processor (p), impl (std::make_unique<Impl>())
 {
     setLookAndFeel (&impl->lnf);
+    impl->lnf.setColour (juce::TextButton::buttonColourId, panelDark);
+    impl->lnf.setColour (juce::TextButton::textColourOffId, cream);
+    impl->lnf.setColour (juce::TextButton::textColourOnId, bgDark);
+    impl->lnf.setColour (juce::TextButton::buttonOnColourId, gold);
+    impl->lnf.setColour (juce::ComboBox::backgroundColourId, panelDark);
+    impl->lnf.setColour (juce::ComboBox::textColourId, cream);
+    impl->lnf.setColour (juce::PopupMenu::backgroundColourId, panelDark);
 
-    auto setupKnob = [this] (juce::Slider& s, juce::Label& l, const char* name, const char* paramId)
+    const char* names[] = { "GAIN", "BASS", "MID", "TREBLE", "PRESENCE", "MASTER", "INPUT", "GATE" };
+    const char* ids[] = { "ampGain", "bass", "mid", "treble", "presence", "outputGain", "inputGain", "gate" };
+    for (size_t i = 0; i < 8; ++i)
     {
+        auto& s = impl->knobs[i];
         s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         s.setPopupDisplayEnabled (true, true, this);
-        s.setNumDecimalPlacesToDisplay (1);
         addAndMakeVisible (s);
-        l.setText (name, juce::dontSendNotification);
-        l.setColour (juce::Label::textColourId, cream.withAlpha (0.92f));
+        impl->attachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (processor.apvts, ids[i], s);
+        auto& l = impl->labels[i];
+        l.setText (names[i], juce::dontSendNotification);
+        l.setColour (juce::Label::textColourId, i < 6 ? juce::Colour (0xff241a08) : cream);
         l.setFont (juce::FontOptions (12.0f, juce::Font::bold));
         l.setJustificationType (juce::Justification::centred);
         addAndMakeVisible (l);
-        return std::make_unique<Impl::Att> (processor.apvts, paramId, s);
-    };
-
-    impl->inputA    = setupKnob (impl->input,    impl->inputL,    "INPUT",    "inputGain");
-    impl->gainA     = setupKnob (impl->gain,     impl->gainL,     "GAIN",     "ampGain");
-    impl->bassA     = setupKnob (impl->bass,     impl->bassL,     "BASS",     "bass");
-    impl->midA      = setupKnob (impl->mid,      impl->midL,      "MID",      "mid");
-    impl->trebleA   = setupKnob (impl->treble,   impl->trebleL,   "TREBLE",   "treble");
-    impl->presenceA = setupKnob (impl->presence, impl->presenceL, "PRESENCE", "presence");
-    impl->masterA   = setupKnob (impl->master,   impl->masterL,   "MASTER",   "outputGain");
-    impl->delayA    = setupKnob (impl->delay,    impl->delayL,    "DELAY",    "delayMix");
-    impl->reverbA   = setupKnob (impl->reverb,   impl->reverbL,   "REVERB",   "reverbMix");
-
-    impl->gateA     = setupKnob (impl->gate,     impl->gateL,     "GATE",     "gate");
-    impl->timeA     = setupKnob (impl->time,     impl->timeL,     "TEMPO ms", "delayTime");
-
-    for (auto* b : { &impl->loadNam, &impl->loadIr, &impl->clearNam, &impl->clearIr })
-    {
-        b->setColour (juce::TextButton::buttonColourId, bgDark);
-        b->setColour (juce::TextButton::textColourOffId, cream);
-        addAndMakeVisible (*b);
     }
-    impl->cabBox.setColour (juce::ComboBox::backgroundColourId, bgDark);
-    impl->cabBox.setColour (juce::ComboBox::textColourId, cream);
+
+    for (auto* b : { &impl->prev, &impl->next, &impl->preset, &impl->saveButton, &impl->mute, &impl->power,
+                     &impl->loadNam, &impl->clearNam, &impl->loadIr })
+        addAndMakeVisible (*b);
+    impl->prev.onClick = [this] { stepPreset (-1); };
+    impl->next.onClick = [this] { stepPreset (1); };
+    impl->preset.onClick = [this] { presetMenu(); };
+    impl->saveButton.onClick = [this] { save (processor.getPresetName().isEmpty()); };
+    impl->mute.onClick = [this] { processor.muted = ! processor.muted.load(); refresh(); };
+    impl->loadNam.onClick = [this] { chooseFile (true); };
+    impl->clearNam.onClick = [this] { processor.clearCapture(); refresh(); };
+    impl->loadIr.onClick = [this] { chooseFile (false); };
+    impl->namName.setColour (juce::Label::textColourId, cream);
+    impl->namName.setJustificationType (juce::Justification::centred);
+    impl->namName.setFont (juce::FontOptions (12.0f));
+    addAndMakeVisible (impl->namName);
     impl->cabBox.onChange = [this] { chooseCab(); };
     addAndMakeVisible (impl->cabBox);
-    for (auto* l : { &impl->namName })
-    {
-        l->setColour (juce::Label::textColourId, cream);
-        l->setColour (juce::Label::backgroundColourId, bgDark.withAlpha (0.88f));
-        l->setJustificationType (juce::Justification::centred);
-        l->setFont (juce::FontOptions (12.0f));
-        addAndMakeVisible (*l);
-    }
-    for (auto* l : { &impl->gainL, &impl->bassL, &impl->midL, &impl->trebleL, &impl->presenceL, &impl->masterL })
-        l->setColour (juce::Label::textColourId, juce::Colour (0xff241a08));
 
-    impl->loadNam.onClick  = [this] { chooseFile (true); };
-    impl->loadIr.onClick   = [this] { chooseFile (false); };
-    impl->clearNam.onClick = [this] { processor.clearCapture(); refreshFileLabels(); };
-    impl->clearIr.onClick  = [this] { processor.clearCabIR(); refreshFileLabels(); };
-
-    auto setupBlock = [this] (ChainBlock& b, const char* name, juce::Colour body,
-                              bool toggleable, const char* paramId)
+    auto toggle = [this] (const char* id)
     {
-        b.name = name;
-        b.body = body;
-        b.toggleable = toggleable;
-        if (toggleable)
-            b.onClick = [this, paramId] { toggleBoolParam (paramId); repaint(); };
-        addAndMakeVisible (b);
+        if (auto* param = processor.apvts.getParameter (id))
+            param->setValueNotifyingHost (param->getValue() > 0.5f ? 0.0f : 1.0f);
+        refresh();
     };
-    setupBlock (impl->inBlock,     "IN",     juce::Colour (0xff274435), false, nullptr);
-    setupBlock (impl->driveBlock,  "DRIVE",  juce::Colour (0xff6e4a1f), true,  "driveOn");
-    setupBlock (impl->ampBlock,    "AMP/EQ", juce::Colour (0xff1f4d33), false, nullptr);
-    setupBlock (impl->cabBlock,    "CAB",    juce::Colour (0xff4a3a28), true,  "cabOn");
-    setupBlock (impl->delayBlock,  "DELAY",  juce::Colour (0xff274b63), true,  "delayOn");
-    setupBlock (impl->reverbBlock, "REVERB", juce::Colour (0xff3d2b57), true,  "reverbOn");
-    setupBlock (impl->outBlock,    "OUT",    juce::Colour (0xff274435), false, nullptr);
+    impl->power.onClick = [this, toggle]
+    {
+        if (view == View::tuner) { processor.tuning = ! processor.tuning.load(); refresh(); }
+        else toggle (onParams[(int) view]);
+    };
 
     impl->delayPanel = std::make_unique<DelayPanel> (processor);
-    addChildComponent (*impl->delayPanel);
-    impl->drivePanel = std::make_unique<PedalPanel> (processor,
-        juce::ImageCache::getFromMemory (ArtData::pedal_drive_png, ArtData::pedal_drive_pngSize),
+    impl->drivePanel = std::make_unique<PedalPanel> (processor, art (ArtData::pedal_drive_png, ArtData::pedal_drive_pngSize),
         "COROA DRIVE", "driveOn",
         std::array<PedalPanel::Knob, 3> { { { "drive", "DRIVE" }, { "driveTone", "TONE" }, { "driveLevel", "LEVEL" } } });
-    impl->reverbPanel = std::make_unique<PedalPanel> (processor,
-        juce::ImageCache::getFromMemory (ArtData::pedal_reverb_png, ArtData::pedal_reverb_pngSize),
+    impl->reverbPanel = std::make_unique<PedalPanel> (processor, art (ArtData::pedal_reverb_png, ArtData::pedal_reverb_pngSize),
         "COROA VERB", "reverbOn",
         std::array<PedalPanel::Knob, 3> { { { "reverbMix", "MIX" }, { "reverbSize", "SIZE" }, { "reverbTone", "TONE" } } });
+    addChildComponent (*impl->delayPanel);
     addChildComponent (*impl->drivePanel);
     addChildComponent (*impl->reverbPanel);
-    impl->ampBlock.onOpen    = [this] { showView (View::amp); };
-    impl->driveBlock.onOpen  = [this] { showView (View::drive); };
-    impl->delayBlock.onOpen  = [this] { showView (View::delay); };
-    impl->reverbBlock.onOpen = [this] { showView (View::reverb); };
 
-    for (int i = 0; i < 5; ++i)
+    const char* tileNames[] = { "AFINADOR", "DRIVE", "AMP", "CAB", "DELAY", "REVERB" };
+    const juce::Image thumbs[] = { {}, art (ArtData::pedal_drive_png, ArtData::pedal_drive_pngSize), impl->amp,
+        impl->cabinet, art (ArtData::pedal_delay_png, ArtData::pedal_delay_pngSize),
+        art (ArtData::pedal_reverb_png, ArtData::pedal_reverb_pngSize) };
+    for (size_t i = 0; i < 6; ++i)
     {
-        impl->sceneButtons[i].letter = scenes[i].letter;
-        impl->sceneButtons[i].name = scenes[i].name;
-        impl->sceneButtons[i].onClick = [this, i] { applyScene (i); };
-        addAndMakeVisible (impl->sceneButtons[i]);
+        auto& t = impl->tiles[i];
+        t.name = tileNames[i];
+        t.image = thumbs[i];
+        t.onOpen = [this, i] { showView ((View) i); };
+        t.onToggle = [this, toggle, i]
+        {
+            if (i == 0) { processor.tuning = ! processor.tuning.load(); showView (View::tuner); }
+            else toggle (onParams[i]);
+        };
+        addAndMakeVisible (t);
     }
 
+    for (int i = 0; i < CoroaAmpProcessor::numScenes; ++i)
+    {
+        auto& c = impl->scenes[(size_t) i];
+        c.mark = juce::String::charToString ((juce::juce_wchar) ('A' + i));
+        c.title = sceneNames[i];
+        c.onClick = [this, i] { processor.applyScene (i); refresh(); };
+        addAndMakeVisible (c);
+    }
+    impl->tapCard.mark = "TAP";
+    impl->tapCard.detail = "toque no tempo";
+    impl->tapCard.onClick = [this] { processor.tap(); refresh(); };
+    impl->tunerCard.onClick = [this] { processor.tuning = ! processor.tuning.load();
+                                       showView (processor.tuning.load() ? View::tuner : View::amp); };
+    addAndMakeVisible (impl->tapCard);
+    addAndMakeVisible (impl->tunerCard);
+
     setResizable (true, true);
-    setResizeLimits (940, 600, 1600, 1000);
-    setSize (1180, 720);
-    refreshFileLabels();
-    startTimerHz (24); // medidores IN/OUT + LEDs da cadeia
+    setResizeLimits (1040, 720, 1600, 1080);
+    setSize (1180, 800);
+    showView (View::amp);
+    startTimerHz (20);
 }
 
 CoroaAmpEditor::~CoroaAmpEditor()
 {
+    processor.tuning = false; // nunca deixar o audio mudo com a janela fechada
+    processor.muted = false;
     setLookAndFeel (nullptr);
 }
 
-void CoroaAmpEditor::setParam (const char* id, float value)
+void CoroaAmpEditor::showView (View next)
 {
-    if (auto* param = processor.apvts.getParameter (id))
-        param->setValueNotifyingHost (param->convertTo0to1 (value));
+    view = next;
+    if (view != View::tuner)
+        processor.tuning = false;
+    const bool amp = view == View::amp;
+    for (size_t i = 0; i < 6; ++i) { impl->knobs[i].setVisible (amp); impl->labels[i].setVisible (amp); }
+    for (juce::Component* c : { (juce::Component*) &impl->loadNam, (juce::Component*) &impl->clearNam, (juce::Component*) &impl->namName })
+        c->setVisible (amp);
+    impl->cabBox.setVisible (view == View::cab);
+    impl->loadIr.setVisible (view == View::cab);
+    impl->drivePanel->setVisible (view == View::drive);
+    impl->delayPanel->setVisible (view == View::delay);
+    impl->reverbPanel->setVisible (view == View::reverb);
+    refresh();
 }
 
-bool CoroaAmpEditor::getBoolParam (const char* id) const
+void CoroaAmpEditor::timerCallback()
 {
-    return processor.apvts.getRawParameterValue (id)->load() > 0.5f;
-}
-
-void CoroaAmpEditor::toggleBoolParam (const char* id)
-{
-    setParam (id, getBoolParam (id) ? 0.0f : 1.0f);
-}
-
-void CoroaAmpEditor::chooseFile (bool capture)
-{
-    auto current = capture ? processor.getCaptureFile() : processor.getCabIRFile();
-    impl->chooser = std::make_unique<juce::FileChooser> (
-        capture ? "Escolha a captura NAM" : "Escolha o IR da caixa",
-        current, capture ? "*.nam" : "*.wav;*.aif;*.aiff");
-
-    impl->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-        [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), capture] (const juce::FileChooser& fc)
-        {
-            const auto file = fc.getResult();
-            if (safe == nullptr || file == juce::File())
-                return;
-            const auto result = capture ? safe->processor.loadCapture (file) : safe->processor.loadCabIR (file);
-            if (result.failed())
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                        "Coroa Amp", result.getErrorMessage());
-            safe->refreshFileLabels();
-        });
-}
-
-void CoroaAmpEditor::refreshFileLabels()
-{
-    auto describe = [] (const juce::File& f, const char* fallback)
+    if (processor.tuning.load() && ++ticks % 2 == 0)
     {
-        if (f == juce::File()) return juce::String (fallback);
-        if (! f.existsAsFile()) return "NAO ENCONTRADO: " + f.getFileName();
-        return f.getFileNameWithoutExtension();
-    };
-    const auto builtIn = CoroaAmpProcessor::embeddedCapture();
-    auto name = describe (processor.getCaptureFile(),
-                          builtIn.isEmpty() ? "Amp embutido" : builtIn.upToLastOccurrenceOf (".", false, false).toRawUTF8());
-    const double rate = processor.getCaptureSampleRate();
-    if (rate > 0.0 && processor.getSampleRate() > 0.0 && std::abs (rate - processor.getSampleRate()) > 1.0)
-        name = "AJUSTE O AUDIO PARA " + juce::String (juce::roundToInt (rate)) + " Hz - " + name;
-    impl->namName.setText (name, juce::dontSendNotification);
-
-    // lista de caixas: embutida simples, IRs incluidos e o arquivo do usuario
-    auto& box = impl->cabBox;
-    box.clear (juce::dontSendNotification);
-    box.addItem ("Caixa simples", 1);
-    const auto irs = CoroaAmpProcessor::embeddedIRs();
-    for (int i = 0; i < irs.size(); ++i)
-        box.addItem (irs[i].upToLastOccurrenceOf (".", false, false), i + 2);
-    const auto choice = processor.getCabChoice();
-    int selected = 1;
-    if (choice.startsWith ("embutido:"))
-        selected = juce::jmax (1, irs.indexOf (choice.fromFirstOccurrenceOf (":", false, false)) + 2);
-    else if (choice.isNotEmpty())
-    {
-        selected = 1000;
-        box.addItem (describe (processor.getCabIRFile(), "Caixa simples"), selected);
+        const float f = processor.detectPitch();
+        pitch = f;
     }
-    box.setSelectedId (selected, juce::dontSendNotification);
+    refresh();
+}
+
+// Sincroniza a interface com o estado do plugin.
+void CoroaAmpEditor::refresh()
+{
+    auto on = [this] (const char* id) { return processor.apvts.getRawParameterValue (id)->load() > 0.5f; };
+    const bool tuning = processor.tuning.load();
+    auto capture = processor.getCaptureFile();
+    const auto builtIn = CoroaAmpProcessor::embeddedCapture();
+    juce::String captureName = capture != juce::File() ? capture.getFileNameWithoutExtension()
+                             : builtIn.isNotEmpty() ? builtIn.upToLastOccurrenceOf (".", false, false)
+                             : juce::String ("Amp embutido");
+    if (capture != juce::File() && ! capture.existsAsFile())
+        captureName = "NAO ENCONTRADO: " + captureName;
+    const double rate = processor.getCaptureSampleRate();
+    const bool wrongRate = rate > 0.0 && processor.getSampleRate() > 0.0 && std::abs (rate - processor.getSampleRate()) > 1.0;
+    impl->namName.setText (wrongRate ? "AJUSTE O AUDIO PARA " + juce::String (juce::roundToInt (rate)) + " Hz" : captureName,
+                           juce::dontSendNotification);
+
+    const juce::String details[] = {
+        tuning ? "mudo" : "desligado",
+        juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("drive")->load())) + "%",
+        captureName,
+        processor.getCabChoice().isEmpty() ? "simples" : "IR",
+        juce::String (juce::roundToInt (processor.currentDelayMs.load())) + " ms",
+        juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("reverbMix")->load())) + "%" };
+    for (size_t i = 0; i < 6; ++i)
+    {
+        auto& t = impl->tiles[i];
+        t.on = i == 0 ? tuning : on (onParams[i]);
+        t.selected = (int) view == (int) i;
+        t.detail = details[i];
+        t.repaint();
+    }
+
+    const bool viewOn = view == View::tuner ? tuning : on (onParams[(int) view]);
+    impl->power.setButtonText (viewOn ? "LIGADO" : "DESLIGADO");
+    impl->power.setToggleState (viewOn, juce::dontSendNotification);
+    impl->mute.setToggleState (processor.muted.load(), juce::dontSendNotification);
+
+    const auto files = CoroaAmpProcessor::presetFiles();
+    const auto name = processor.getPresetName();
+    int index = -1;
+    for (int i = 0; i < files.size(); ++i)
+        if (files[i].getFileNameWithoutExtension() == name)
+            index = i;
+    impl->preset.setButtonText (index < 0 ? juce::String ("Sem preset (toque para escolher)")
+                                          : juce::String (index + 1).paddedLeft ('0', 2) + "  " + name);
+
+    for (int i = 0; i < CoroaAmpProcessor::numScenes; ++i)
+    {
+        impl->scenes[(size_t) i].active = i == processor.getCurrentScene();
+        impl->scenes[(size_t) i].repaint();
+    }
+    impl->tapCard.title = juce::String (juce::roundToInt (60000.0 / processor.apvts.getRawParameterValue ("delayTime")->load())) + " BPM";
+    impl->tunerCard.mark = "AF";
+    impl->tunerCard.title = "AFINADOR";
+    impl->tunerCard.detail = tuning ? "ligado (mudo)" : "desligado";
+    impl->tunerCard.active = tuning;
+    impl->tapCard.repaint();
+    impl->tunerCard.repaint();
+
+    // lista de caixas
+    auto& box = impl->cabBox;
+    const auto irs = CoroaAmpProcessor::embeddedIRs();
+    const auto choice = processor.getCabChoice();
+    const bool userFile = choice.isNotEmpty() && ! choice.startsWith ("embutido:");
+    if (! box.isPopupActive())
+    {
+        if (box.getNumItems() != 1 + irs.size() + (userFile ? 1 : 0)
+            || (userFile && box.getItemText (box.getNumItems() - 1) != processor.getCabIRFile().getFileNameWithoutExtension()))
+        {
+            box.clear (juce::dontSendNotification);
+            box.addItem ("Caixa simples", 1);
+            for (int i = 0; i < irs.size(); ++i)
+                box.addItem (irs[i].upToLastOccurrenceOf (".", false, false), i + 2);
+            if (userFile)
+                box.addItem (processor.getCabIRFile().getFileNameWithoutExtension(), 1000);
+        }
+        box.setSelectedId (userFile ? 1000 : choice.isEmpty() ? 1
+                             : irs.indexOf (choice.fromFirstOccurrenceOf (":", false, false)) + 2,
+                           juce::dontSendNotification);
+    }
+    repaint (headerArea);
+    repaint (mainArea);
 }
 
 void CoroaAmpEditor::chooseCab()
@@ -372,253 +426,281 @@ void CoroaAmpEditor::chooseCab()
     if (id == 1)
         processor.clearCabIR();
     else if (id >= 2 && id - 2 < irs.size())
-        processor.useEmbeddedIR (irs[id - 2]);
+        showError (processor.useEmbeddedIR (irs[id - 2]));
 }
 
-void CoroaAmpEditor::showView (View next)
+void CoroaAmpEditor::showError (const juce::Result& result)
 {
-    view = next;
-    const bool hideAmp = view != View::amp;
-    juce::Component* ampControls[] = {
-        &impl->gain, &impl->bass, &impl->mid, &impl->treble, &impl->presence, &impl->master,
-        &impl->gainL, &impl->bassL, &impl->midL, &impl->trebleL, &impl->presenceL, &impl->masterL,
-        &impl->delay, &impl->reverb, &impl->gate, &impl->time,
-        &impl->delayL, &impl->reverbL, &impl->gateL, &impl->timeL,
-        &impl->loadNam, &impl->loadIr, &impl->clearNam, &impl->clearIr, &impl->namName, &impl->cabBox };
-    for (auto* c : ampControls)
-        c->setVisible (! hideAmp);
-    impl->drivePanel->setVisible (view == View::drive);
-    impl->delayPanel->setVisible (view == View::delay);
-    impl->reverbPanel->setVisible (view == View::reverb);
-    repaint();
+    if (result.failed())
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Coroa Amp", result.getErrorMessage());
 }
 
-void CoroaAmpEditor::applyScene (int index)
+void CoroaAmpEditor::chooseFile (bool capture)
 {
-    const auto& s = scenes[index];
-    currentScene = index;
-    setParam ("inputGain", s.input);
-    setParam ("drive", s.drive);
-    setParam ("bass", s.bass);
-    setParam ("mid", s.mid);
-    setParam ("treble", s.treble);
-    setParam ("presence", s.presence);
-    setParam ("delayMix", s.delay);
-    setParam ("reverbMix", s.reverb);
-    setParam ("outputGain", s.output);
-    setParam ("driveOn", 1.0f);
-    setParam ("delayOn", 1.0f);
-    setParam ("reverbOn", 1.0f);
-    setParam ("cabOn", processor.captureIncludesCab() ? 0.0f : 1.0f);
-    repaint();
+    impl->chooser = std::make_unique<juce::FileChooser> (capture ? "Escolha a captura NAM" : "Escolha o IR da caixa",
+        capture ? processor.getCaptureFile() : processor.getCabIRFile(), capture ? "*.nam" : "*.wav;*.aif;*.aiff");
+    impl->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), capture] (const juce::FileChooser& fc)
+        {
+            const auto file = fc.getResult();
+            if (safe == nullptr || file == juce::File())
+                return;
+            safe->showError (capture ? safe->processor.loadCapture (file) : safe->processor.loadCabIR (file));
+            safe->refresh();
+        });
 }
 
-// Posicao da imagem do cabecote dentro da area central.
-static juce::Rectangle<float> ampImageBounds (juce::Rectangle<int> ampArea)
+void CoroaAmpEditor::loadPreset (const juce::File& file)
 {
-    const auto space = ampArea.reduced (112, 4).toFloat();
-    const float scale = juce::jmin (space.getWidth() / 1040.0f, space.getHeight() / 479.0f);
-    return juce::Rectangle<float> (1040.0f * scale, 479.0f * scale).withCentre (space.getCentre());
+    showError (processor.loadPreset (file));
+    refresh();
 }
 
-static juce::Rectangle<int> onAmp (juce::Rectangle<float> amp, float x, float y, float w, float h)
+void CoroaAmpEditor::stepPreset (int delta)
 {
-    const float s = amp.getWidth() / 1040.0f;
-    return juce::Rectangle<float> (amp.getX() + x * s, amp.getY() + y * s, w * s, h * s).toNearestInt();
+    const auto files = CoroaAmpProcessor::presetFiles();
+    if (files.isEmpty())
+        return;
+    int index = delta > 0 ? -1 : 0;
+    for (int i = 0; i < files.size(); ++i)
+        if (files[i].getFileNameWithoutExtension() == processor.getPresetName())
+            index = i;
+    loadPreset (files[(index + delta + files.size()) % files.size()]);
+}
+
+void CoroaAmpEditor::presetMenu()
+{
+    const auto files = CoroaAmpProcessor::presetFiles();
+    juce::PopupMenu menu;
+    for (int i = 0; i < files.size(); ++i)
+        menu.addItem (i + 1, files[i].getFileNameWithoutExtension(), true,
+                      files[i].getFileNameWithoutExtension() == processor.getPresetName());
+    menu.addSeparator();
+    menu.addItem (1000, "Salvar como novo...");
+    menu.addItem (1001, "Excluir preset atual", processor.getPresetName().isNotEmpty());
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (impl->preset),
+        [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), files] (int id)
+        {
+            if (safe == nullptr || id == 0)
+                return;
+            if (id == 1000)
+                safe->save (true);
+            else if (id == 1001) // vai para a Lixeira, da para recuperar
+            {
+                auto& proc = safe->processor;
+                CoroaAmpProcessor::presetFolder().getChildFile (proc.getPresetName() + ".coroa").moveToTrash();
+                proc.apvts.state.removeProperty ("presetName", nullptr);
+                safe->refresh();
+            }
+            else
+                safe->loadPreset (files[id - 1]);
+        });
+}
+
+// SALVAR grava a cena atual dentro do preset.
+void CoroaAmpEditor::save (bool askName)
+{
+    if (! askName)
+    {
+        showError (processor.savePreset (processor.getPresetName()));
+        refresh();
+        return;
+    }
+    impl->nameWindow = std::make_unique<juce::AlertWindow> ("Salvar preset", "Nome do preset:", juce::MessageBoxIconType::NoIcon, this);
+    impl->nameWindow->addTextEditor ("name", processor.getPresetName());
+    impl->nameWindow->addButton ("Salvar", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    impl->nameWindow->addButton ("Cancelar", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    impl->nameWindow->enterModalState (true, juce::ModalCallbackFunction::create (
+        [safe = juce::Component::SafePointer<CoroaAmpEditor> (this)] (int button)
+        {
+            if (safe == nullptr)
+                return;
+            const auto name = safe->impl->nameWindow->getTextEditorContents ("name");
+            safe->impl->nameWindow->setVisible (false);
+            if (button == 1)
+                safe->showError (safe->processor.savePreset (name));
+            safe->refresh();
+        }));
 }
 
 void CoroaAmpEditor::resized()
 {
     auto area = getLocalBounds();
-    headerArea = area.removeFromTop (64);
-    chainArea  = area.removeFromTop (132);
-    scenesArea = area.removeFromBottom (104);
-    ampArea    = area;
+    headerArea = area.removeFromTop (62);
+    chainArea  = area.removeFromTop (138);
+    titleArea  = area.removeFromTop (44);
+    scenesArea = area.removeFromBottom (96);
+    ioArea     = area.removeFromBottom (64);
+    mainArea   = area;
 
-    // INPUT pequeno no topo, a direita dos medidores
-    auto headerRight = headerArea.withTrimmedLeft (headerArea.getWidth() - 92).reduced (6, 2);
-    impl->inputL.setBounds (headerRight.removeFromBottom (16));
-    impl->input.setBounds (headerRight);
+    // topo: navegacao de presets, salvar, mute
+    auto top = headerArea.withTrimmedLeft (230).reduced (0, 14);
+    impl->prev.setBounds (top.removeFromLeft (40));
+    impl->preset.setBounds (top.removeFromLeft (330));
+    impl->next.setBounds (top.removeFromLeft (40));
+    top.removeFromLeft (20);
+    impl->saveButton.setBounds (top.removeFromLeft (100));
+    top.removeFromLeft (12);
+    impl->mute.setBounds (top.removeFromLeft (76));
 
-    // cadeia: 6 blocos com setas entre eles (setas desenhadas no paint)
-    auto chain = chainArea.reduced (28, 26);
-    const int blockW = juce::jmin (132, (chain.getWidth() - 6 * 34) / 7);
-    const int totalW = blockW * 7 + 6 * 34;
-    chain = chain.withSizeKeepingCentre (totalW, chain.getHeight());
-    ChainBlock* blocks[7] = { &impl->inBlock, &impl->driveBlock, &impl->ampBlock, &impl->cabBlock,
-                              &impl->delayBlock, &impl->reverbBlock, &impl->outBlock };
-    for (auto* b : blocks)
+    auto chain = chainArea.reduced (60, 0).withTrimmedTop (24);
+    const int gap = 24, w = juce::jmin (108, (chain.getWidth() - 5 * gap) / 6);
+    chain = chain.withSizeKeepingCentre (w * 6 + gap * 5, chain.getHeight());
+    for (auto& t : impl->tiles)
     {
-        b->setBounds (chain.removeFromLeft (blockW));
-        chain.removeFromLeft (34);
+        t.setBounds (chain.removeFromLeft (w));
+        chain.removeFromLeft (gap);
     }
 
-    // knobs sobre o painel dourado do cabecote
-    const auto ampBox = ampImageBounds (ampArea);
-    auto panel = onAmp (ampBox, 130, 304, 780, 114);
-    juce::Slider* knobs[6] = { &impl->gain, &impl->bass, &impl->mid,
-                               &impl->treble, &impl->presence, &impl->master };
-    juce::Label* labels[6] = { &impl->gainL, &impl->bassL, &impl->midL,
-                               &impl->trebleL, &impl->presenceL, &impl->masterL };
-    const int kw = panel.getWidth() / 6;
-    for (int i = 0; i < 6; ++i)
+    impl->power.setBounds (titleArea.withTrimmedLeft (titleArea.getWidth() - 150).reduced (20, 8));
+
+    const auto amp = fit (mainArea, 1040.0f, 479.0f);
+    auto panel = onAmp (amp, 130, 304, 780, 114);
+    const int column = panel.getWidth() / 6;
+    for (size_t i = 0; i < 6; ++i)
     {
-        auto col = panel.removeFromLeft (kw);
-        labels[i]->setBounds (col.removeFromTop (16));
+        auto col = panel.removeFromLeft (column);
+        impl->labels[i].setBounds (col.removeFromTop (16));
         const int k = juce::jmin (col.getWidth(), col.getHeight(), 76);
-        knobs[i]->setBounds (col.withSizeKeepingCentre (k, k));
+        impl->knobs[i].setBounds (col.withSizeKeepingCentre (k, k));
     }
+    impl->delayPanel->setBounds (mainArea);
+    impl->drivePanel->setBounds (mainArea);
+    impl->reverbPanel->setBounds (mainArea);
 
-    // DELAY/REVERB: knobs pequenos nas laterais do amp
-    auto sideL = ampArea.withWidth (104).withSizeKeepingCentre (104, 220);
-    auto gateArea = sideL.removeFromTop (110);
-    impl->gateL.setBounds (gateArea.removeFromTop (16));
-    impl->gate.setBounds (gateArea.withSizeKeepingCentre (76, 76));
-    impl->delayL.setBounds (sideL.removeFromTop (16));
-    impl->delay.setBounds (sideL.withSizeKeepingCentre (76, 76));
-    auto sideR = ampArea.withTrimmedLeft (ampArea.getWidth() - 104).withSizeKeepingCentre (104, 220);
-    auto timeArea = sideR.removeFromTop (110);
-    impl->timeL.setBounds (timeArea.removeFromTop (16));
-    impl->time.setBounds (timeArea.withSizeKeepingCentre (76, 76));
-    impl->reverbL.setBounds (sideR.removeFromTop (16));
-    impl->reverb.setBounds (sideR.withSizeKeepingCentre (76, 76));
+    // barra de baixo: INPUT | captura ou IR | GATE
+    auto io = ioArea.reduced (60, 6);
+    auto placeKnob = [this] (size_t i, juce::Rectangle<int> r)
+    {
+        impl->labels[i].setBounds (r.removeFromLeft (52));
+        impl->knobs[i].setBounds (r.removeFromLeft (52));
+    };
+    placeKnob (6, io.removeFromLeft (110));
+    placeKnob (7, io.removeFromRight (110));
+    auto files = io.withSizeKeepingCentre (juce::jmin (560, io.getWidth()), 30);
+    auto ir = files;
+    impl->loadNam.setBounds (files.removeFromLeft (150));
+    impl->clearNam.setBounds (files.removeFromRight (34));
+    impl->namName.setBounds (files.reduced (8, 0));
+    impl->loadIr.setBounds (ir.removeFromLeft (150));
+    impl->cabBox.setBounds (ir.withTrimmedLeft (8));
 
-    // arquivos de captura e IR, sobre a grade do falante
-    const auto grille = onAmp (ampBox, 60, 80, 920, 200);
-    auto files = grille.withSizeKeepingCentre (juce::jmin (440, grille.getWidth()), 68)
-                     .withBottomY (grille.getBottom());
-    auto top = files.removeFromTop (30);
-    impl->loadNam.setBounds (top.removeFromLeft (170));
-    impl->clearNam.setBounds (top.removeFromRight (30));
-    impl->namName.setBounds (top.reduced (6, 0));
-    files.removeFromTop (6);
-    auto bottom = files.removeFromTop (30);
-    impl->loadIr.setBounds (bottom.removeFromLeft (170));
-    impl->clearIr.setBounds (bottom.removeFromRight (30));
-    impl->cabBox.setBounds (bottom.reduced (6, 0));
-
-    impl->delayPanel->setBounds (ampArea);
-    impl->drivePanel->setBounds (ampArea);
-    impl->reverbPanel->setBounds (ampArea);
-
-    // cenas A-E
-    auto scenesRow = scenesArea.reduced (28, 12);
-    const int sw = juce::jmin (170, scenesRow.getWidth() / 5);
-    scenesRow = scenesRow.withSizeKeepingCentre (sw * 5, scenesRow.getHeight());
-    for (auto& b : impl->sceneButtons)
-        b.setBounds (scenesRow.removeFromLeft (sw));
+    auto row = scenesArea.reduced (60, 5);
+    const int cards = CoroaAmpProcessor::numScenes + 2;
+    const int cw = juce::jmin (150, row.getWidth() / cards);
+    row = row.withSizeKeepingCentre (cw * cards, row.getHeight());
+    for (auto& c : impl->scenes)
+        c.setBounds (row.removeFromLeft (cw));
+    impl->tapCard.setBounds (row.removeFromLeft (cw));
+    impl->tunerCard.setBounds (row.removeFromLeft (cw));
 }
 
 void CoroaAmpEditor::paint (juce::Graphics& g)
 {
-    // sincroniza LEDs/destaques com os parametros
-    impl->driveBlock.on  = getBoolParam ("driveOn");
-    impl->cabBlock.on    = getBoolParam ("cabOn");
-    impl->delayBlock.on  = getBoolParam ("delayOn");
-    impl->reverbBlock.on = getBoolParam ("reverbOn");
-    for (int i = 0; i < 5; ++i)
-        impl->sceneButtons[i].active = (i == currentScene);
-
-    impl->ampBlock.selected    = view == View::amp;
-    impl->driveBlock.selected  = view == View::drive;
-    impl->delayBlock.selected  = view == View::delay;
-    impl->reverbBlock.selected = view == View::reverb;
     g.fillAll (bgDark);
-    g.drawImage (impl->backImage, getLocalBounds().toFloat(), juce::RectanglePlacement::fillDestination);
-
-    // ---------- topo ----------
-    g.setColour (panelDark);
-    g.fillRect (headerArea);
-    g.setColour (goldDim.withAlpha (0.6f));
-    g.fillRect (headerArea.withTop (headerArea.getBottom() - 1));
+    g.drawImage (impl->back, getLocalBounds().toFloat(), juce::RectanglePlacement::fillDestination);
+    g.setColour (juce::Colours::black.withAlpha (0.28f));
+    for (auto r : { headerArea, titleArea, ioArea })
+        g.fillRect (r);
+    g.setColour (goldDim.withAlpha (0.35f));
+    for (auto r : { chainArea, titleArea, ioArea, scenesArea })
+        g.fillRect (r.withHeight (1));
 
     g.setColour (gold);
-    g.setFont (juce::FontOptions (27.0f, juce::Font::bold));
-    g.drawText ("COROA AMP", headerArea.withWidth (250).reduced (22, 0),
-                juce::Justification::centredLeft, false);
-    g.setColour (cream.withAlpha (0.65f));
-    g.setFont (juce::FontOptions (12.0f));
-    g.drawText ("timbres do Junior Coroa - culto e estrada",
-                headerArea.withWidth (330).withTrimmedTop (38).reduced (22, 0),
-                juce::Justification::centredLeft, false);
+    g.setFont (juce::FontOptions (25.0f, juce::Font::bold));
+    g.drawText ("COROA AMP", headerArea.withWidth (220).withTrimmedLeft (22), juce::Justification::centredLeft);
+    g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+    g.drawText ("CADEIA DE SINAL", chainArea.withTrimmedLeft (22).withHeight (26), juce::Justification::centredLeft);
 
-    // cena atual no centro
-    auto presetBox = juce::Rectangle<int> (300, 40).withCentre (headerArea.getCentre());
-    g.setColour (bgDark);
-    g.fillRoundedRectangle (presetBox.toFloat(), 8.0f);
-    g.setColour (goldDim);
-    g.drawRoundedRectangle (presetBox.toFloat(), 8.0f, 1.2f);
-    g.setColour (cream);
-    g.setFont (juce::FontOptions (17.0f, juce::Font::bold));
-    g.drawText (juce::String ("CENA ") + scenes[currentScene].letter + "  -  " + scenes[currentScene].name,
-                presetBox, juce::Justification::centred, false);
-
-    // medidores IN/OUT compactos
-    auto meter = [&g] (juce::Rectangle<int> area, const char* name, float level)
+    // medidores
+    auto meters = headerArea.withTrimmedLeft (juce::jmax (880, headerArea.getWidth() - 270)).reduced (14, 20);
+    auto meter = [&g] (juce::Rectangle<int> r, const char* name, float level)
     {
         g.setColour (cream.withAlpha (0.8f));
         g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-        g.drawText (name, area.removeFromLeft (30), juce::Justification::centredRight, false);
-        area.removeFromLeft (5);
+        g.drawText (name, r.removeFromLeft (30), juce::Justification::centredLeft);
         g.setColour (juce::Colours::black.withAlpha (0.6f));
-        g.fillRoundedRectangle (area.toFloat(), 3.0f);
-        const float shown = juce::jlimit (0.0f, 1.0f, level);
-        if (shown > 0.001f)
-        {
-            g.setColour (shown > 0.9f ? juce::Colours::red : ledGreen);
-            g.fillRoundedRectangle (area.withWidth (juce::jmax (3, (int) (area.getWidth() * shown))).toFloat(), 3.0f);
-        }
+        g.fillRoundedRectangle (r.toFloat(), 3.0f);
+        g.setColour (level > 0.9f ? juce::Colours::red : ledGreen);
+        g.fillRoundedRectangle (r.toFloat().withWidth ((float) r.getWidth() * juce::jlimit (0.0f, 1.0f, level)), 3.0f);
     };
-    auto meters = headerArea.withTrimmedLeft (headerArea.getWidth() - 330).withWidth (225)
-                      .withSizeKeepingCentre (225, 34);
-    meter (meters.removeFromTop (15), "IN", processor.inputLevel.load());
-    meter (meters.removeFromTop (15).withTrimmedTop (3), "OUT", processor.outputLevel.load());
+    meter (meters.removeFromTop (9), "IN", processor.inputLevel.load());
+    meters.removeFromTop (5);
+    meter (meters.removeFromTop (9), "OUT", processor.outputLevel.load());
 
-    // ---------- cadeia de sinal ----------
-    g.setColour (gold);
-    g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-    g.drawText ("CADEIA DE SINAL  (clique num bloco para abrir; no LED para ligar/desligar)",
-                chainArea.reduced (28, 4).withHeight (20), juce::Justification::centredLeft, false);
-
-    ChainBlock* blocks[7] = { &impl->inBlock, &impl->driveBlock, &impl->ampBlock, &impl->cabBlock,
-                              &impl->delayBlock, &impl->reverbBlock, &impl->outBlock };
+    // ligacoes da cadeia: IN -> blocos -> OUT
+    const int y = impl->tiles[0].getY() + impl->tiles[0].box().getCentreY();
     g.setColour (goldDim);
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i <= 6; ++i)
     {
-        const auto a = blocks[i]->getBounds();
-        const auto b = blocks[i + 1]->getBounds();
-        const int y = a.getCentreY();
-        juce::Path arrow;
-        arrow.startNewSubPath ((float) a.getRight() + 4.0f, (float) y);
-        arrow.lineTo ((float) b.getX() - 10.0f, (float) y);
-        arrow.lineTo ((float) b.getX() - 18.0f, (float) y - 5.0f);
-        arrow.startNewSubPath ((float) b.getX() - 10.0f, (float) y);
-        arrow.lineTo ((float) b.getX() - 18.0f, (float) y + 5.0f);
-        g.strokePath (arrow, juce::PathStrokeType (2.0f));
+        const int from = i == 0 ? impl->tiles[0].getX() - 26 : impl->tiles[(size_t) i - 1].getRight();
+        const int to = i == 6 ? impl->tiles[5].getRight() + 26 : impl->tiles[(size_t) i].getX();
+        g.drawArrow ({ (float) from, (float) y, (float) to, (float) y }, 1.6f, 7.0f, 7.0f);
     }
+    g.drawEllipse ((float) impl->tiles[0].getX() - 46.0f, (float) y - 10.0f, 20.0f, 20.0f, 1.6f);
+    g.drawEllipse ((float) impl->tiles[5].getRight() + 26.0f, (float) y - 10.0f, 20.0f, 20.0f, 1.6f);
 
+    const char* titles[][2] = { { "AFINADOR", "Cromatico" }, { "PEDAL", "Coroa Drive" }, { "AMPLIFICADOR", "Coroa Amp" },
+                                { "CAIXA", "Coroa 2x12" }, { "PEDAL", "Coroa Delay" }, { "PEDAL", "Coroa Verb" } };
+    g.setColour (gold);
+    g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+    g.drawText (titles[(int) view][0], titleArea.withTrimmedLeft (22).withWidth (130), juce::Justification::centredLeft);
+    g.setColour (cream);
+    g.setFont (juce::FontOptions (19.0f, juce::Font::bold));
+    g.drawText (titles[(int) view][1], titleArea.withTrimmedLeft (170).withWidth (300), juce::Justification::centredLeft);
+
+    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
     if (view == View::amp)
     {
-    // ---------- amplificador ----------
-    const auto ampBox = ampImageBounds (ampArea);
-    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-    g.drawImage (impl->ampImage, ampBox);
-
-    // placa da marca na grade
-    const auto plate = onAmp (ampBox, 390, 76, 260, 52).toFloat();
-    g.setColour (bgDark.withAlpha (0.92f));
-    g.fillRoundedRectangle (plate, plate.getHeight() * 0.5f);
-    g.setColour (gold);
-    g.drawRoundedRectangle (plate, plate.getHeight() * 0.5f, 1.4f);
-    g.setFont (juce::FontOptions (plate.getHeight() * 0.55f, juce::Font::bold));
-    g.drawText ("COROA AMP", plate, juce::Justification::centred, false);
+        const auto amp = fit (mainArea, 1040.0f, 479.0f);
+        g.drawImage (impl->amp, amp);
+        const auto plate = onAmp (amp, 390, 140, 260, 54).toFloat();
+        g.setColour (bgDark.withAlpha (0.94f));
+        g.fillRoundedRectangle (plate, plate.getHeight() * 0.5f);
+        g.setColour (gold);
+        g.drawRoundedRectangle (plate, plate.getHeight() * 0.5f, 1.4f);
+        g.setFont (juce::FontOptions (plate.getHeight() * 0.52f, juce::Font::bold));
+        g.drawText ("COROA AMP", plate, juce::Justification::centred);
     }
-
-    // ---------- cenas ----------
-    g.setColour (goldDim.withAlpha (0.6f));
-    g.fillRect (scenesArea.withHeight (1));
-    g.setColour (gold);
-    g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-    g.drawText ("CENAS", scenesArea.reduced (28, 2).withHeight (18),
-                juce::Justification::centredLeft, false);
+    else if (view == View::cab)
+    {
+        g.drawImage (impl->cabinet, fit (mainArea, (float) impl->cabinet.getWidth(), (float) impl->cabinet.getHeight()));
+    }
+    else if (view == View::tuner)
+    {
+        const auto box = mainArea.withSizeKeepingCentre (520, juce::jmin (260, mainArea.getHeight() - 20)).toFloat();
+        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        g.fillRoundedRectangle (box, 16.0f);
+        g.setColour (goldDim);
+        g.drawRoundedRectangle (box, 16.0f, 1.5f);
+        juce::String note = "-", info = processor.tuning.load() ? "toque uma corda" : "clique em LIGADO para afinar";
+        float cents = 0.0f;
+        if (processor.tuning.load() && pitch > 0.0f)
+        {
+            const float midi = 69.0f + 12.0f * std::log2 (pitch / 440.0f);
+            const int nearest = juce::roundToInt (midi);
+            cents = (midi - (float) nearest) * 100.0f;
+            const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+            note = names[((nearest % 12) + 12) % 12];
+            info = juce::String (pitch, 1) + " Hz";
+        }
+        const bool inTune = note != "-" && std::abs (cents) < 4.0f;
+        g.setColour (inTune ? ledGreen : cream);
+        g.setFont (juce::FontOptions (96.0f, juce::Font::bold));
+        g.drawText (note, box.withTrimmedBottom (box.getHeight() * 0.42f), juce::Justification::centred);
+        const float lineY = box.getY() + box.getHeight() * 0.72f, half = box.getWidth() * 0.4f;
+        for (int c = -50; c <= 50; c += 10)
+        {
+            g.setColour (c == 0 ? ledGreen : cream.withAlpha (0.35f));
+            g.fillRect (box.getCentreX() + half * (float) c / 50.0f - 1.0f, lineY - 10.0f, 2.0f, c == 0 ? 24.0f : 18.0f);
+        }
+        if (note != "-")
+        {
+            g.setColour (inTune ? ledGreen : gold);
+            g.fillEllipse (box.getCentreX() + half * juce::jlimit (-50.0f, 50.0f, cents) / 50.0f - 9.0f, lineY - 7.0f, 18.0f, 18.0f);
+        }
+        g.setColour (cream.withAlpha (0.7f));
+        g.setFont (juce::FontOptions (14.0f));
+        g.drawText (info, box.withTrimmedTop (box.getHeight() - 40.0f), juce::Justification::centred);
+    }
 }
