@@ -17,9 +17,10 @@ const juce::Colour ledGreen  { 0xff57e389 };
 struct CoroaLookAndFeel final : juce::LookAndFeel_V4
 {
     const juce::Image knobImage = juce::ImageCache::getFromMemory (ArtData::knob_png, ArtData::knob_pngSize);
+    const juce::Image pedalKnob = juce::ImageCache::getFromMemory (ArtData::knob_pedal_png, ArtData::knob_pedal_pngSize);
     void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
                            float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
-                           juce::Slider&) override
+                           juce::Slider& slider) override
     {
         auto bounds = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height).reduced (2.0f);
         const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
@@ -38,7 +39,7 @@ struct CoroaLookAndFeel final : juce::LookAndFeel_V4
         g.strokePath (value, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
         // knob renderizado, girando (o ponteiro da imagem aponta para cima)
-        const auto& picture = knobImage;
+        const auto& picture = (bool) slider.getProperties()["pedal"] ? pedalKnob : knobImage;
         const float size = radius * 1.72f;
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
         g.drawImageTransformed (picture,
