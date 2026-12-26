@@ -30,7 +30,7 @@ endif()
 juce_add_plugin(CoroaAmp
     COMPANY_NAME "Kralinfo"
     IS_SYNTH FALSE
-    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
@@ -45,6 +45,7 @@ juce_add_plugin(CoroaAmp
 
 target_sources(CoroaAmp PRIVATE
     Source/DelayPanel.cpp
+    Source/MidiMap.cpp
     Source/ModPanel.cpp
     Source/NamSlot.cpp
     Source/PedalPanel.cpp
@@ -80,6 +81,10 @@ juce_add_binary_data(CoroaArt NAMESPACE ArtData HEADER_NAME ArtData.h SOURCES
     assets/img/fundo.jpg)
 set_target_properties(CoroaArt PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(CoroaAmp PRIVATE CoroaArt)
+
+# A caixa tambem le os IRs desta pasta direto, sem precisar recompilar.
+target_compile_definitions(CoroaAmp PRIVATE
+    COROA_LOCAL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/local")
 
 # Capturas (.nam) e IRs (.wav) em assets/local sao embutidos no plugin.
 # A pasta esta no .gitignore: arquivos de terceiros nao vao para o repositorio.

@@ -11,6 +11,7 @@ public:
     explicit CoroaAmpEditor (CoroaAmpProcessor&);
     ~CoroaAmpEditor() override;
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void showView (View);
     void tick() { timerCallback(); }
@@ -21,6 +22,8 @@ private:
     void refresh();
     void chooseFile (bool capture);
     void chooseCab();
+    void midiMenu (const juce::MouseEvent&);
+    juce::String midiName (const juce::String& target) const;
     void layoutChain();
     void dropBlock (int tile, int x);
     void moveBlock (int step);

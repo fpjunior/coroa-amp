@@ -1,14 +1,16 @@
 #pragma once
+#include "MidiTargets.h"
 #include "PluginProcessor.h"
 
 // Tela do pedal de reverb: ROOM (sala) ou CLOUD (ambiencia com shimmer).
-class ReverbPanel final : public juce::Component
+class ReverbPanel final : public juce::Component, public MidiTargets
 {
 public:
     explicit ReverbPanel (CoroaAmpProcessor&);
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    juce::String midiTargetAt (juce::Point<float>) const override;
 
 private:
     juce::Rectangle<float> pedalBounds() const;

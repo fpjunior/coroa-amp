@@ -17,6 +17,7 @@ ReverbPanel::ReverbPanel (CoroaAmpProcessor& p)
         s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         s.setPopupDisplayEnabled (true, true, this);
         s.getProperties().set ("pedal", true);
+        s.getProperties().set ("midi", id);
         addAndMakeVisible (s);
         return std::make_unique<Att> (processor.apvts, id, s);
     };
@@ -121,8 +122,18 @@ void ReverbPanel::toggle (const char* id)
     }
 }
 
+juce::String ReverbPanel::midiTargetAt (juce::Point<float> p) const
+{
+    if (onPedal (235, 637, 130, 130).contains (p)) return "reverbOn";
+    if (onPedal (240, 180, 120, 142).contains (p)) return "reverbType";
+    if (onPedal (240, 355, 120, 112).contains (p)) return "reverbSwell";
+    return {};
+}
+
 void ReverbPanel::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+        return;
     if (onPedal (235, 637, 130, 130).contains (e.position))      toggle ("reverbOn");
     else if (onPedal (240, 180, 120, 142).contains (e.position)) toggle ("reverbType");
     else if (onPedal (240, 355, 120, 112).contains (e.position)) toggle ("reverbSwell");

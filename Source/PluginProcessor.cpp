@@ -9,15 +9,33 @@ namespace
 {
 // Parametros que cada cena guarda (o tempo do delay e global).
 const char* const sceneIds[] = { "inputGain", "drive", "driveTone", "driveLevel", "ampGain", "bass", "mid",
-    "treble", "presence", "delayMix", "delayFeedback", "delayTone", "delaySync", "delayDiv", "delayPing",
+    "treble", "presence", "delayMix", "delayFeedback", "delayTone", "delaySync", "delayDiv", "delayPing", "delayType",
     "reverbMix", "reverbSize", "reverbTone", "outputGain", "driveOn", "delayOn", "reverbOn", "cabOn", "ampOn", "cabMix",
     "reverbType", "reverbShimmer", "ampModel", "cut",
     "reverbSwell", "swellTime",
     "compOn", "compSustain", "compAttack", "compLevel", "compBlend",
-    "modOn", "modType", "modRate", "modDepth", "modMix", "modSync", "modDiv" };
+    "modOn",
+    "chorusOn", "chorusRate", "chorusDepth", "chorusMix", "chorusSync", "chorusDiv",
+    "detuneOn", "detuneRate", "detuneDepth", "detuneMix", "detuneSync", "detuneDiv",
+    "rotaryOn", "rotaryRate", "rotaryDepth", "rotaryMix", "rotarySync", "rotaryDiv",
+    "tremoloOn", "tremoloRate", "tremoloDepth", "tremoloMix", "tremoloSync", "tremoloDiv" };
 
 struct FactoryScene { float input, drive, bass, mid, treble, presence, delay, reverb, output; };
+const char* const modPrefixes[] = { "chorus", "detune", "rotary", "tremolo" };
+const char* const modNames[] = { "Chorus", "Detune", "Rotary", "Tremolo" };
+// ponto de partida de cada efeito: rate, depth, mix, figura
+constexpr float modStart[4][4] = { { 35.0f, 50.0f, 70.0f, 2.0f }, { 35.0f, 35.0f, 70.0f, 2.0f },
+                                   { 30.0f, 60.0f, 100.0f, 2.0f }, { 55.0f, 60.0f, 70.0f, 3.0f } };
+
 const char* const blockNames[] = { "comp", "drive", "amp", "mod", "delay", "reverb" };
+
+// On, Rate, Depth, Mix, Sync, Div de cada efeito
+const char* const modIds[4][6] = {
+    { "chorusOn", "chorusRate", "chorusDepth", "chorusMix", "chorusSync", "chorusDiv" },
+    { "detuneOn", "detuneRate", "detuneDepth", "detuneMix", "detuneSync", "detuneDiv" },
+    { "rotaryOn", "rotaryRate", "rotaryDepth", "rotaryMix", "rotarySync", "rotaryDiv" },
+    { "tremoloOn", "tremoloRate", "tremoloDepth", "tremoloMix", "tremoloSync", "tremoloDiv" },
+};
 
 constexpr FactoryScene factory[] = {
     { 0.0f,  5.0f, 2.0f,  0.0f, 3.0f, 2.0f, 25.0f, 35.0f,  0.0f },  // CLEAN
@@ -58,6 +76,12 @@ CoroaAmpProcessor::CoroaAmpProcessor()
     if (loadDefaultCapture().wasOk())
         setCabEnabled (! nam.includesCab());
     ensureScenes();
+    loadMidiMap();
+}
+
+CoroaAmpProcessor::~CoroaAmpProcessor()
+{
+    cancelPendingUpdate();
 }
 
 // Cria as cenas de fabrica quando o estado (novo ou antigo) nao tem cenas.
@@ -74,6 +98,16 @@ void CoroaAmpProcessor::ensureScenes()
             {
                 scene.setProperty ("reverbType", i == 3 ? 1.0f : 0.0f, nullptr);
                 scene.setProperty ("reverbShimmer", 30.0f, nullptr);
+            }
+            if (! scene.hasProperty ("chorusOn") && scene.hasProperty ("modType"))
+            {   // cena salva quando o MOD tinha um efeito por vez
+                const int type = juce::jlimit (0, 3, (int) scene.getProperty ("modType"));
+                for (int t = 0; t < 4; ++t)
+                    scene.setProperty (juce::String (modPrefixes[t]) + "On", t == type ? 1.0f : 0.0f, nullptr);
+                for (auto* control : { "Rate", "Depth", "Mix", "Sync", "Div" })
+                    if (scene.hasProperty (juce::String ("mod") + control))
+                        scene.setProperty (juce::String (modPrefixes[type]) + control,
+                                           scene.getProperty (juce::String ("mod") + control), nullptr);
             }
             for (auto* id : sceneIds) // controles criados depois: entram no valor padrao
                 if (! scene.hasProperty (id))
@@ -112,53 +146,9 @@ int CoroaAmpProcessor::getCurrentScene() const
     return juce::jlimit (0, numScenes - 1, (int) apvts.state.getProperty ("scene", 0));
 }
 
-namespace
-{
-const char* const modMemoryIds[] = { "modRate", "modDepth", "modMix", "modSync", "modDiv" };
-// ponto de partida de cada efeito: chorus, detune, rotary, tremolo
-constexpr float modStart[4][5] = { { 35.0f, 50.0f, 70.0f, 0.0f, 2.0f },
-                                   { 35.0f, 35.0f, 70.0f, 0.0f, 2.0f },
-                                   { 30.0f, 60.0f, 100.0f, 0.0f, 2.0f },
-                                   { 55.0f, 60.0f, 70.0f, 0.0f, 3.0f } };
-}
-
-// Guarda os knobs atuais como sendo do efeito que esta selecionado.
-void CoroaAmpProcessor::rememberModSettings()
-{
-    auto memory = apvts.state.getOrCreateChildWithName ("MODMEM", nullptr);
-    while (memory.getNumChildren() < 4)
-        memory.appendChild (juce::ValueTree ("FX"), nullptr);
-    auto slot = memory.getChild (juce::jlimit (0, 3, juce::roundToInt (param ("modType"))));
-    for (auto* id : modMemoryIds)
-        slot.setProperty (id, param (id), nullptr);
-}
-
-void CoroaAmpProcessor::selectModType (int type)
-{
-    type = juce::jlimit (0, 3, type);
-    if (type == juce::roundToInt (param ("modType")))
-        return;
-    rememberModSettings();
-    const auto slot = apvts.state.getChildWithName ("MODMEM").getChild (type);
-    auto set = [this] (const char* id, float value)
-    {
-        if (auto* p = apvts.getParameter (id))
-        {
-            p->beginChangeGesture();
-            p->setValueNotifyingHost (p->convertTo0to1 (value));
-            p->endChangeGesture();
-        }
-    };
-    set ("modType", (float) type);
-    for (int i = 0; i < 5; ++i)
-        set (modMemoryIds[i], slot.hasProperty (modMemoryIds[i]) ? (float) slot.getProperty (modMemoryIds[i])
-                                                                 : modStart[type][i]);
-}
-
 void CoroaAmpProcessor::applyScene (int index)
 {
     ensureScenes();
-    rememberModSettings(); // o que estava nos knobs continua guardado
     const auto scene = apvts.state.getChildWithName ("SCENES").getChild (index);
     apvts.state.setProperty ("scene", index, nullptr);
     for (auto* id : sceneIds)
@@ -386,6 +376,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
         juce::StringArray { "1/8", "1/8.", "1/4", "1/4.", "1/2" }, 1));
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "delayPing", 1 }, "Ping Pong", false));
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "delayType", 1 }, "Delay Type", juce::StringArray { "Digital", "Analogico", "Modulado" }, 0));
     auto knob = [&params] (const char* id, const char* name, float low, float high, float initial)
     {
         params.push_back (std::make_unique<juce::AudioParameterFloat> (
@@ -415,16 +407,25 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
     knob ("compBlend", "Comp Blend", 0.0f, 100.0f, 100.0f);
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "modOn", 1 }, "Mod On", false));
-    params.push_back (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID { "modType", 1 }, "Mod Type", juce::StringArray { "Chorus", "Detune", "Rotary", "Tremolo" }, 0));
-    knob ("modRate", "Mod Rate", 0.0f, 100.0f, 35.0f);
-    knob ("modDepth", "Mod Depth", 0.0f, 100.0f, 50.0f);
-    knob ("modMix", "Mod Mix", 0.0f, 100.0f, 70.0f);
-    params.push_back (std::make_unique<juce::AudioParameterBool> (
-        juce::ParameterID { "modSync", 1 }, "Mod Sync", false));
-    params.push_back (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID { "modDiv", 1 }, "Mod Division",
-        juce::StringArray { "1/1", "1/2", "1/4", "1/8", "1/8T", "1/16" }, 2));
+    // cada efeito do MOD tem os proprios controles e pode ser somado aos outros
+    for (int t = 0; t < 4; ++t)
+    {
+        const juce::String id (modPrefixes[t]), name (modNames[t]);
+        params.push_back (std::make_unique<juce::AudioParameterBool> (
+            juce::ParameterID { id + "On", 1 }, name, t == 0));
+        auto percent = [&] (const char* control, float initial)
+        {
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id + control, 1 },
+                name + " " + control, juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), initial));
+        };
+        percent ("Rate", modStart[t][0]);
+        percent ("Depth", modStart[t][1]);
+        percent ("Mix", modStart[t][2]);
+        params.push_back (std::make_unique<juce::AudioParameterBool> (
+            juce::ParameterID { id + "Sync", 1 }, name + " Sync", false));
+        params.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id + "Div", 1 },
+            name + " Division", juce::StringArray { "1/1", "1/2", "1/4", "1/8", "1/8T", "1/16" }, (int) modStart[t][3]));
+    }
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { "ampModel", 1 }, "Amp Model", juce::StringArray { "Captura", "Top Boost", "Clean Boutique", "Brit Chime" }, 0));
     knob ("cut", "Cut", 0.0f, 100.0f, 30.0f);
@@ -441,7 +442,8 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     swellGain.setSize (1, maxBlockSize);
     swell.prepare (sampleRate);
     compressor.prepare (sampleRate);
-    modulation.prepare (sampleRate);
+    for (auto& m : modulation)
+        m.prepare (sampleRate);
 
     const juce::dsp::ProcessSpec monoSpec { sampleRate, (juce::uint32) maxBlockSize, 1 };
     const juce::dsp::ProcessSpec stereoSpec { sampleRate, (juce::uint32) maxBlockSize, 2 };
@@ -502,6 +504,9 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     delaySamples.setCurrentAndTargetValue ((float) (currentDelayMs.load() * 0.001 * sampleRate));
     gateEnv = 0.0f;
     delayDamp = {};
+    delayDamp2 = {};
+    delayLow = {};
+    delayPhase = 0.0;
     gateGain = 1.0f;
 }
 
@@ -545,9 +550,10 @@ bool CoroaAmpProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
         && (out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo());
 }
 
-void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    readMidi (midi);
     const int total = buffer.getNumSamples();
     if (total == 0 || buffer.getNumChannels() == 0)
         return;
@@ -756,23 +762,52 @@ void CoroaAmpProcessor::processDelay (int num, bool stereoOut)
     makeStereo (num);
     delayMixS.setTargetValue (param ("delayOn") > 0.5f ? param ("delayMix") / 100.0f * 0.6f : 0.0f);
     delaySamples.setTargetValue ((float) (currentDelayMs.load() * 0.001 * currentSampleRate));
-    const double cutoff = 800.0 * std::pow (10.0, param ("delayTone") / 100.0); // 800 Hz a 8 kHz
-    const float damp = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * cutoff / currentSampleRate));
+    // Digital: repeticoes limpas. Analogico: escuras, mornas e um pouco instaveis
+    // (como o BBD). Modulado: o tempo balanca e as repeticoes abrem como um chorus.
+    const int type = juce::roundToInt (param ("delayType"));
+    const bool analog = type == 1;
+    const double top = analog ? 500.0 * std::pow (7.0, param ("delayTone") / 100.0)    // 500 Hz a 3,5 kHz
+                              : 800.0 * std::pow (10.0, param ("delayTone") / 100.0); // 800 Hz a 8 kHz
+    auto coefficient = [this] (double hz)
+    {
+        return (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * hz / currentSampleRate));
+    };
+    const float damp = coefficient (top), lowCut = coefficient (140.0);
     const float feedback = param ("delayFeedback") / 100.0f;
     const bool ping = param ("delayPing") > 0.5f && stereoOut;
+    const double wobbleHz = type == 2 ? 0.7 : 1.1;
+    const float wobble = (float) ((type == 2 ? 0.0032 : analog ? 0.00035 : 0.0) * currentSampleRate);
     auto* left = work.getWritePointer (0);
     auto* right = work.getWritePointer (1);
     for (int i = 0; i < num; ++i)
     {
         const float inL = left[i], inR = right[i];
         const float time = delaySamples.getNextValue();
-        const float wetL = delayLine.popSample (0, time);
-        const float wetR = delayLine.popSample (1, time);
-        delayDamp[0] += damp * (wetL - delayDamp[0]);
-        delayDamp[1] += damp * (wetR - delayDamp[1]);
+        delayPhase += wobbleHz / currentSampleRate;
+        delayPhase -= std::floor (delayPhase);
+        const double angle = juce::MathConstants<double>::twoPi * delayPhase;
+        float wetL = delayLine.popSample (0, time + wobble * (float) std::sin (angle));
+        float wetR = delayLine.popSample (1, time + wobble * (float) std::cos (angle));
+        float loopL = wetL, loopR = wetR;
+        auto filter = [&] (float x, size_t c)
+        {
+            delayDamp[c] += damp * (x - delayDamp[c]);
+            if (! analog)
+                return delayDamp[c];
+            delayDamp2[c] += damp * (delayDamp[c] - delayDamp2[c]);
+            delayLow[c] += lowCut * (delayDamp2[c] - delayLow[c]);
+            return std::tanh (1.4f * (delayDamp2[c] - delayLow[c])) / 1.4f;
+        };
+        loopL = filter (wetL, 0);
+        loopR = filter (wetR, 1);
+        if (analog) // no analogico ate a primeira repeticao ja sai escura
+        {
+            wetL = loopL;
+            wetR = loopR;
+        }
         // ping pong: entra na esquerda e as repeticoes cruzam de lado
-        delayLine.pushSample (0, (ping && stereoIn ? 0.5f * (inL + inR) : inL) + delayDamp[ping ? 1 : 0] * feedback);
-        delayLine.pushSample (1, ping ? delayDamp[0] : inR + delayDamp[1] * feedback);
+        delayLine.pushSample (0, (ping && stereoIn ? 0.5f * (inL + inR) : inL) + (ping ? loopR : loopL) * feedback);
+        delayLine.pushSample (1, ping ? loopL : inR + loopR * feedback);
         const float level = delayMixS.getNextValue();
         left[i]  = inL + wetL * level;
         right[i] = inR + wetR * level;
@@ -849,15 +884,21 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
             case modBlock:
             {
                 makeStereo (num);
-                const bool sync = param ("modSync") > 0.5f;
-                if (tapped.exchange (false) && sync)
-                    modulation.restartCycle();
+                const bool pedal = param ("modOn") > 0.5f;
+                const bool restart = tapped.exchange (false);
                 constexpr double beats[] = { 4.0, 2.0, 1.0, 0.5, 1.0 / 3.0, 0.25 }; // um ciclo por figura
-                const float syncHz = sync ? (float) (currentBpm.load() / 60.0
-                                               / beats[juce::jlimit (0, 5, juce::roundToInt (param ("modDiv")))]) : 0.0f;
-                modulation.process (work.getWritePointer (0), outs > 1 ? work.getWritePointer (1) : nullptr, num,
-                                    param ("modOn") > 0.5f, juce::roundToInt (param ("modType")),
-                                    param ("modRate") / 100.0f, param ("modDepth") / 100.0f, param ("modMix") / 100.0f, syncHz);
+                for (int t : { 1, 0, 2, 3 }) // detune, chorus, rotary, tremolo
+                {
+                    const auto& ids = modIds[(size_t) t];
+                    const bool sync = param (ids[4]) > 0.5f;
+                    if (restart && sync)
+                        modulation[(size_t) t].restartCycle();
+                    const float syncHz = sync ? (float) (currentBpm.load() / 60.0
+                                                   / beats[juce::jlimit (0, 5, juce::roundToInt (param (ids[5])))]) : 0.0f;
+                    modulation[(size_t) t].process (work.getWritePointer (0), outs > 1 ? work.getWritePointer (1) : nullptr, num,
+                                                    pedal && param (ids[0]) > 0.5f, t, param (ids[1]) / 100.0f,
+                                                    param (ids[2]) / 100.0f, param (ids[3]) / 100.0f, syncHz);
+                }
                 break;
             }
             case delayBlock:  processDelay (num, outs > 1); break;
@@ -903,7 +944,7 @@ juce::Result CoroaAmpProcessor::loadCabIR (const juce::File& file)
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (std::unique_ptr<juce::InputStream> (file.createInputStream())));
     if (reader == nullptr || reader->lengthInSamples < 1)
         return juce::Result::fail ("Nao consegui abrir o IR (use um .wav ou .aif).");
     if ((double) reader->lengthInSamples / reader->sampleRate > 2.0)
@@ -973,9 +1014,62 @@ void CoroaAmpProcessor::setStateInformation (const void* data, int sizeInBytes)
             }
             else if (ir == juce::File() || loadCabIR (ir).failed())
                 userIR = false;
+            upgradeModState (*xml);
             ensureScenes();
             loadOrder();
         }
+}
+
+// Projeto ou preset salvo quando o MOD tinha um efeito por vez.
+void CoroaAmpProcessor::upgradeModState (const juce::XmlElement& xml)
+{
+    auto find = [&xml] (const juce::String& id) -> const juce::XmlElement*
+    {
+        for (auto* child : xml.getChildWithTagNameIterator ("PARAM"))
+            if (child->getStringAttribute ("id") == id)
+                return child;
+        return nullptr;
+    };
+    const auto* oldType = find ("modType");
+    if (oldType == nullptr || find ("chorusOn") != nullptr)
+        return;
+    const int type = juce::jlimit (0, 3, juce::roundToInt (oldType->getDoubleAttribute ("value")));
+    auto set = [this] (const juce::String& id, float value)
+    {
+        if (auto* p = apvts.getParameter (id))
+            p->setValueNotifyingHost (p->convertTo0to1 (value));
+    };
+    for (int t = 0; t < 4; ++t)
+        set (juce::String (modPrefixes[t]) + "On", t == type ? 1.0f : 0.0f);
+    for (auto* control : { "Rate", "Depth", "Mix", "Sync", "Div" })
+        if (const auto* old = find (juce::String ("mod") + control))
+            set (juce::String (modPrefixes[type]) + control, (float) old->getDoubleAttribute ("value"));
+    apvts.state.setProperty ("modView", type, nullptr);
+}
+
+// Pastas onde a caixa procura IRs: a do projeto (assets/local) e a do usuario.
+juce::File CoroaAmpProcessor::irFolder()
+{
+    return presetFolder().getParentDirectory().getChildFile ("IRs");
+}
+
+juce::Array<juce::File> CoroaAmpProcessor::irFiles()
+{
+    juce::Array<juce::File> folders { irFolder() };
+   #ifdef COROA_LOCAL_DIR
+    folders.insert (0, juce::File (juce::String::fromUTF8 (COROA_LOCAL_DIR)));
+   #endif
+    const auto embedded = embeddedIRs();
+    juce::Array<juce::File> found;
+    for (const auto& folder : folders)
+    {
+        auto files = folder.findChildFiles (juce::File::findFiles, true, "*.wav;*.aif;*.aiff;*.ir");
+        files.sort();
+        for (const auto& f : files)
+            if (! embedded.contains (f.getFileName()))
+                found.add (f);
+    }
+    return found;
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

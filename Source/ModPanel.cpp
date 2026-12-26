@@ -4,6 +4,7 @@
 namespace
 {
 const juce::Colour cream { 0xfff2ead2 };
+const char* const prefixes[] = { "chorus", "detune", "rotary", "tremolo" };
 }
 
 ModPanel::ModPanel (CoroaAmpProcessor& p)
@@ -11,19 +12,41 @@ ModPanel::ModPanel (CoroaAmpProcessor& p)
       image (juce::ImageCache::getFromMemory (ArtData::pedal_mod_png, ArtData::pedal_mod_pngSize)),
       lever (juce::ImageCache::getFromMemory (ArtData::chave_png, ArtData::chave_pngSize))
 {
-    auto setup = [this] (juce::Slider& s, const char* id)
+    for (auto* s : { &rate, &division, &depth, &mix })
     {
-        s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-        s.setPopupDisplayEnabled (true, true, this);
-        s.getProperties().set ("pedal", true);
+        s->setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        s->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        s->setPopupDisplayEnabled (true, true, this);
+        s->getProperties().set ("pedal", true);
         addAndMakeVisible (s);
-        return std::make_unique<Att> (processor.apvts, id, s);
+    }
+    attach();
+}
+
+int ModPanel::selectedType() const
+{
+    return juce::jlimit (0, 3, (int) processor.apvts.state.getProperty ("modView", 0));
+}
+
+juce::String ModPanel::id (const char* control) const
+{
+    return juce::String (prefixes[selectedType()]) + control;
+}
+
+// Liga os knobs aos parametros do efeito escolhido (cada um tem os seus).
+void ModPanel::attach()
+{
+    attached = selectedType();
+    auto connect = [this] (std::unique_ptr<Att>& a, juce::Slider& s, const char* control)
+    {
+        a.reset();
+        s.getProperties().set ("midi", id (control));
+        a = std::make_unique<Att> (processor.apvts, id (control), s);
     };
-    rateA  = setup (rate, "modRate");
-    depthA = setup (depth, "modDepth");
-    mixA   = setup (mix, "modMix");
-    divisionA = setup (division, "modDiv"); // ocupa o lugar do RATE com SYNC ligado
+    connect (rateA, rate, "Rate");
+    connect (divisionA, division, "Div"); // ocupa o lugar do RATE com SYNC ligado
+    connect (depthA, depth, "Depth");
+    connect (mixA, mix, "Mix");
 }
 
 juce::Rectangle<float> ModPanel::pedalBounds() const
@@ -42,7 +65,7 @@ juce::Rectangle<float> ModPanel::onPedal (float x, float y, float w, float h) co
 
 juce::Rectangle<float> ModPanel::modeArea (int type)
 {
-    return { type % 2 == 0 ? 78.0f : 308.0f, type < 2 ? 390.0f : 446.0f, 214.0f, 44.0f };
+    return { type % 2 == 0 ? 68.0f : 306.0f, type < 2 ? 384.0f : 436.0f, 226.0f, 46.0f };
 }
 
 void ModPanel::resized()
@@ -56,10 +79,12 @@ void ModPanel::resized()
 
 void ModPanel::paint (juce::Graphics& g)
 {
-    const int type = juce::roundToInt (processor.apvts.getRawParameterValue ("modType")->load());
-    const bool active = processor.apvts.getRawParameterValue ("modOn")->load() > 0.5f;
+    if (attached != selectedType()) // preset ou cena podem trocar a escolha
+        attach();
+    const int type = attached;
+    const bool active = isOn ("modOn");
     const bool usesRate = type != 1, usesMix = type != 3; // detune sem RATE, tremolo sem MIX
-    const bool sync = processor.apvts.getRawParameterValue ("modSync")->load() > 0.5f;
+    const bool sync = isOn (id ("Sync"));
     rate.setVisible (! sync);
     division.setVisible (sync);
     for (auto* knob : { &rate, &division })
@@ -81,7 +106,8 @@ void ModPanel::paint (juce::Graphics& g)
         g.drawText (t, area, juce::Justification::centred, false);
     };
     const juce::String rateName = type == 2 ? "SPEED" : "RATE";
-    text (sync && usesRate ? rateName + " " + processor.apvts.getParameter ("modDiv")->getCurrentValueAsText() : rateName, onPedal (62, 226, 200, 32), 28, cream.withAlpha (usesRate ? 1.0f : 0.4f));
+    text (sync && usesRate ? rateName + " " + processor.apvts.getParameter (id ("Div"))->getCurrentValueAsText() : rateName,
+          onPedal (62, 226, 200, 32), 28, cream.withAlpha (usesRate ? 1.0f : 0.4f));
     text ("DEPTH", onPedal (338, 226, 200, 32), 28, cream);
     text ("MIX", onPedal (200, 350, 200, 32), 28, cream.withAlpha (usesMix ? 1.0f : 0.4f));
 
@@ -90,15 +116,22 @@ void ModPanel::paint (juce::Graphics& g)
     {
         const auto a = modeArea (i);
         const auto area = onPedal (a.getX(), a.getY(), a.getWidth(), a.getHeight());
-        g.setColour (juce::Colours::black.withAlpha (i == type ? 0.55f : 0.28f));
+        const bool on = isOn (juce::String (prefixes[i]) + "On");
+        g.setColour (juce::Colours::black.withAlpha (on ? 0.55f : 0.28f));
         g.fillRoundedRectangle (area, 10.0f * s);
-        g.setColour (cream.withAlpha (i == type ? 0.95f : 0.3f));
-        g.drawRoundedRectangle (area, 10.0f * s, 2.0f * s);
-        g.setColour (i == type ? juce::Colour (0xff57e389) : juce::Colour (0xff12352a));
-        g.fillEllipse (onPedal (a.getX() + 14, a.getY() + 15, 14, 14));
-        text (names[i], onPedal (a.getX() + 30, a.getY(), a.getWidth() - 34, a.getHeight()), 25,
-              cream.withAlpha (i == type ? 1.0f : 0.7f));
+        g.setColour (i == type ? juce::Colour (0xffd4af37) : cream.withAlpha (0.28f));
+        g.drawRoundedRectangle (area, 10.0f * s, (i == type ? 3.5f : 2.0f) * s);
+        // luz (liga/desliga), separada do nome por um risco
+        g.setColour (cream.withAlpha (0.25f));
+        g.fillRect (onPedal (a.getX() + 54, a.getY() + 9, 2, a.getHeight() - 18));
+        g.setColour (on ? juce::Colour (0xff57e389) : juce::Colour (0xff0b2a22));
+        g.fillEllipse (onPedal (a.getX() + 17, a.getY() + 13, 20, 20));
+        g.setColour (cream.withAlpha (0.4f));
+        g.drawEllipse (onPedal (a.getX() + 17, a.getY() + 13, 20, 20), 1.5f * s);
+        text (names[i], onPedal (a.getX() + 56, a.getY(), a.getWidth() - 60, a.getHeight()), 25,
+              cream.withAlpha (on || i == type ? 1.0f : 0.65f));
     }
+    text ("luz: liga e soma   |   nome: ajusta", onPedal (60, 483, 480, 20), 17, cream.withAlpha (0.75f));
 
     // chave SYNC, igual a do delay
     const auto area = onPedal (262, 62, 76, 76);
@@ -109,51 +142,73 @@ void ModPanel::paint (juce::Graphics& g)
     g.drawImageTransformed (lever, placed);
     text ("SYNC", onPedal (245, 140, 110, 26), 23, cream.withAlpha (usesRate ? 1.0f : 0.4f));
 
-    text ("COROA", onPedal (100, 498, 400, 34), 30, juce::Colour (0xffbaffe4));
-    text ("MOD", onPedal (100, 530, 400, 72), 72, cream);
+    text ("COROA", onPedal (100, 505, 400, 30), 28, juce::Colour (0xffbaffe4));
+    text ("MOD", onPedal (100, 532, 400, 68), 68, cream);
 
-    // LEDs: ligado e tempo piscando
-    auto led = [&] (float x, bool lit)
+    // LED de ligado e LED discreto do tempo
+    const auto power = onPedal (157, 604, 26, 26);
+    const juce::Colour red (0xffff5a3c);
+    if (active)
     {
-        const auto dot = onPedal (x - 13, 604, 26, 26);
-        const juce::Colour colour (0xffff5a3c);
-        if (lit)
-        {
-            g.setColour (colour.withAlpha (0.35f));
-            g.fillEllipse (dot.expanded (10 * s));
-        }
-        g.setColour (lit ? colour : juce::Colour (0xff3a1a14));
-        g.fillEllipse (dot);
-    };
-    const double beat = 60000.0 / processor.currentBpm.load();
-    led (170, active);
-    led (430, std::fmod (juce::Time::getMillisecondCounterHiRes(), beat) < 90.0);
+        g.setColour (red.withAlpha (0.35f));
+        g.fillEllipse (power.expanded (10 * s));
+    }
+    g.setColour (active ? red : juce::Colour (0xff3a1a14));
+    g.fillEllipse (power);
+    const bool beat = std::fmod (juce::Time::getMillisecondCounterHiRes(), 60000.0 / processor.currentBpm.load()) < 90.0;
+    g.setColour (beat ? juce::Colour (0xffa9523c) : juce::Colour (0xff3a1a14));
+    g.fillEllipse (onPedal (421, 608, 18, 18));
     text ("LIGA", onPedal (110, 766, 120, 30), 24, cream);
     text ("TAP " + juce::String (juce::roundToInt (processor.currentBpm.load())), onPedal (360, 766, 140, 30), 24, cream);
 }
 
-void ModPanel::mouseDown (const juce::MouseEvent& e)
+bool ModPanel::isOn (const juce::String& paramId) const
 {
-    auto set = [this] (const char* id, float value)
+    return processor.apvts.getRawParameterValue (paramId)->load() > 0.5f;
+}
+
+void ModPanel::toggle (const juce::String& paramId)
+{
+    if (auto* param = processor.apvts.getParameter (paramId))
     {
-        if (auto* param = processor.apvts.getParameter (id))
-        {
-            param->beginChangeGesture();
-            param->setValueNotifyingHost (param->convertTo0to1 (value));
-            param->endChangeGesture();
-        }
-    };
-    if (onPedal (365, 637, 130, 130).contains (e.position))
-        processor.tap();
-    if (onPedal (245, 55, 110, 115).contains (e.position))
-        set ("modSync", processor.apvts.getRawParameterValue ("modSync")->load() > 0.5f ? 0.0f : 1.0f);
-    if (onPedal (105, 637, 130, 130).contains (e.position))
-        set ("modOn", processor.apvts.getRawParameterValue ("modOn")->load() > 0.5f ? 0.0f : 1.0f);
+        param->beginChangeGesture();
+        param->setValueNotifyingHost (param->getValue() > 0.5f ? 0.0f : 1.0f);
+        param->endChangeGesture();
+    }
+}
+
+juce::String ModPanel::midiTargetAt (juce::Point<float> p) const
+{
+    if (onPedal (105, 637, 130, 130).contains (p)) return "modOn";
+    if (onPedal (365, 637, 130, 130).contains (p)) return "tap";
+    if (onPedal (245, 55, 110, 115).contains (p))  return id ("Sync");
     for (int i = 0; i < 4; ++i)
     {
         const auto a = modeArea (i);
-        if (onPedal (a.getX(), a.getY(), a.getWidth(), a.getHeight()).contains (e.position))
-            processor.selectModType (i);
+        if (onPedal (a.getX(), a.getY(), a.getWidth(), a.getHeight()).contains (p))
+            return juce::String (prefixes[i]) + "On";
     }
+    return {};
+}
+
+void ModPanel::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu())
+        return;
+    const auto p = e.position;
+    if (onPedal (105, 637, 130, 130).contains (p))      toggle ("modOn");
+    else if (onPedal (365, 637, 130, 130).contains (p)) processor.tap();
+    else if (onPedal (245, 55, 110, 115).contains (p))  toggle (id ("Sync"));
+    else
+        for (int i = 0; i < 4; ++i)
+        {
+            const auto a = modeArea (i);
+            if (! onPedal (a.getX(), a.getY(), a.getWidth(), a.getHeight()).contains (p))
+                continue;
+            if (onPedal (a.getX(), a.getY(), 56, a.getHeight()).contains (p))
+                toggle (juce::String (prefixes[i]) + "On");
+            processor.apvts.state.setProperty ("modView", i, nullptr);
+            attach();
+        }
     repaint();
 }

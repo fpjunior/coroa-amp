@@ -17,6 +17,7 @@ DelayPanel::DelayPanel (CoroaAmpProcessor& p)
         s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         s.setPopupDisplayEnabled (true, true, this);
         s.getProperties().set ("pedal", true);
+        s.getProperties().set ("midi", id);
         addAndMakeVisible (s);
         return std::make_unique<Att> (processor.apvts, id, s);
     };
@@ -93,8 +94,20 @@ void DelayPanel::paint (juce::Graphics& g)
     toggle (150, sync, "SYNC");
     toggle (352, ping, "PING");
 
-    text ("COROA", onPedal (100, 498, 400, 34), 30, juce::Colour (0xff8fe7ff));
-    text ("DELAY", onPedal (100, 530, 400, 72), 72, cream);
+    // tipo do delay
+    const char* types[] = { "DIGITAL", "ANAL\xc3\x93GICO", "MODULADO" };
+    const int type = juce::roundToInt (processor.apvts.getRawParameterValue ("delayType")->load());
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto area = typeArea (i);
+        g.setColour (juce::Colours::black.withAlpha (i == type ? 0.65f : 0.45f));
+        g.fillRoundedRectangle (area, 9.0f * s);
+        g.setColour (i == type ? juce::Colour (0xff8fe7ff) : cream.withAlpha (0.28f));
+        g.drawRoundedRectangle (area, 9.0f * s, (i == type ? 3.0f : 1.5f) * s);
+        text (juce::String::fromUTF8 (types[i]), area, 21, cream.withAlpha (i == type ? 1.0f : 0.85f));
+    }
+
+    text ("COROA DELAY", onPedal (60, 546, 480, 52), 46, cream);
 
     // LEDs: ligado e tempo piscando
     auto led = [&] (float x, bool lit)
@@ -110,9 +123,17 @@ void DelayPanel::paint (juce::Graphics& g)
         g.fillEllipse (dot);
     };
     led (170, active);
-    led (430, active && std::fmod (juce::Time::getMillisecondCounterHiRes(), juce::jmax (60.0, ms)) < 90.0);
+    // LED do tempo: pequeno e sem brilho, para nao distrair
+    const bool beat = active && std::fmod (juce::Time::getMillisecondCounterHiRes(), juce::jmax (60.0, ms)) < 90.0;
+    g.setColour (beat ? juce::Colour (0xffa9523c) : juce::Colour (0xff3a1a14));
+    g.fillEllipse (onPedal (421, 608, 18, 18));
     text ("LIGA", onPedal (110, 766, 120, 30), 24, cream);
     text ("TAP", onPedal (370, 766, 120, 30), 24, cream);
+}
+
+juce::Rectangle<float> DelayPanel::typeArea (int type) const
+{
+    return onPedal (68.0f + 158.0f * (float) type, 498, 148, 44);
 }
 
 bool DelayPanel::isOn (const char* id) const
@@ -130,12 +151,29 @@ void DelayPanel::set (const char* id, float value)
     }
 }
 
+juce::String DelayPanel::midiTargetAt (juce::Point<float> p) const
+{
+    if (onPedal (105, 637, 130, 130).contains (p)) return "delayOn";
+    if (onPedal (365, 637, 130, 130).contains (p)) return "tap";
+    if (onPedal (245, 105, 110, 120).contains (p)) return "delaySync";
+    if (onPedal (245, 307, 110, 120).contains (p)) return "delayPing";
+    for (int i = 0; i < 3; ++i)
+        if (typeArea (i).contains (p)) return "delayType";
+    return {};
+}
+
 void DelayPanel::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+        return;
     const auto p = e.position;
     if (onPedal (105, 637, 130, 130).contains (p))        set ("delayOn", isOn ("delayOn") ? 0.0f : 1.0f);
     else if (onPedal (365, 637, 130, 130).contains (p))  processor.tap();
     else if (onPedal (245, 105, 110, 120).contains (p))  set ("delaySync", isOn ("delaySync") ? 0.0f : 1.0f);
     else if (onPedal (245, 307, 110, 120).contains (p))  set ("delayPing", isOn ("delayPing") ? 0.0f : 1.0f);
+    else
+        for (int i = 0; i < 3; ++i)
+            if (typeArea (i).contains (p))
+                set ("delayType", (float) i);
     repaint();
 }

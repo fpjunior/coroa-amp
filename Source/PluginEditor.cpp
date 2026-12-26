@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "ArtData.h"
 #include "DelayPanel.h"
+#include "MidiTargets.h"
 #include "ModPanel.h"
 #include "PedalPanel.h"
 #include "ReverbPanel.h"
@@ -54,6 +55,33 @@ struct CoroaLookAndFeel final : juce::LookAndFeel_V4
 
 juce::Image art (const char* data, int size) { return juce::ImageCache::getFromMemory (data, size); }
 
+// Botao que nao dispara com o botao direito (reservado para o MIDI Learn).
+struct MidiButton : juce::TextButton
+{
+    using juce::TextButton::TextButton;
+    void mouseDown (const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu()) juce::TextButton::mouseDown (e); }
+    void mouseDrag (const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu()) juce::TextButton::mouseDrag (e); }
+    void mouseUp (const juce::MouseEvent& e) override   { if (! e.mods.isPopupMenu()) juce::TextButton::mouseUp (e); }
+};
+
+// TAP com uma luzinha discreta marcando o tempo.
+struct TapButton final : MidiButton
+{
+    bool beat = false;
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        MidiButton::paintButton (g, over, down);
+        g.setColour (beat ? gold : gold.withAlpha (0.18f));
+        g.fillEllipse (10.0f, (float) getHeight() * 0.5f - 3.0f, 6.0f, 6.0f);
+    }
+};
+
+struct RightClick final : juce::MouseListener
+{
+    std::function<void (const juce::MouseEvent&)> onClick;
+    void mouseDown (const juce::MouseEvent& e) override { if (e.mods.isPopupMenu() && onClick) onClick (e); }
+};
+
 // Bloco da cadeia: miniatura, botao de ligar, LED, nome e detalhe.
 struct ChainTile final : juce::Component
 {
@@ -72,15 +100,17 @@ struct ChainTile final : juce::Component
 
     juce::Rectangle<int> box() const { return getLocalBounds().withTrimmedBottom (34).reduced (3); }
 
-    void mouseDown (const juce::MouseEvent&) override
+    void mouseDown (const juce::MouseEvent& e) override
     {
+        if (e.mods.isPopupMenu())
+            return;
         dragging = false;
         homeX = getX();
     }
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (onDrop == nullptr || (! dragging && std::abs (e.getDistanceFromDragStartX()) < 8))
+        if (e.mods.isPopupMenu() || onDrop == nullptr || (! dragging && std::abs (e.getDistanceFromDragStartX()) < 8))
             return;
         if (! dragging)
             toFront (false);
@@ -90,6 +120,8 @@ struct ChainTile final : juce::Component
 
     void mouseUp (const juce::MouseEvent& e) override
     {
+        if (e.mods.isPopupMenu())
+            return;
         if (dragging)
         {
             dragging = false;
@@ -167,7 +199,7 @@ struct Card final : juce::Component
     bool active = false;
     std::function<void()> onClick;
 
-    void mouseDown (const juce::MouseEvent&) override { if (onClick) onClick(); }
+    void mouseDown (const juce::MouseEvent& e) override { if (onClick && ! e.mods.isPopupMenu()) onClick(); }
 
     void paint (juce::Graphics& g) override
     {
@@ -221,7 +253,10 @@ struct CoroaAmpEditor::Impl
     juce::ComboBox modelBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modelAttachment;
 
-    juce::TextButton prev { "<" }, next { ">" }, preset, saveButton { "SALVAR" }, mute { "MUTE" }, tapButton, power;
+    juce::TextButton prev { "<" }, next { ">" }, preset, saveButton { "SALVAR" };
+    MidiButton mute { "MUTE" }, power;
+    TapButton tapButton;
+    RightClick rightClick;
     juce::TextButton loadNam { "Carregar captura" }, clearNam { "X" }, loadIr { "Carregar IR" };
     juce::Label namName;
     juce::ComboBox cabBox;
@@ -237,6 +272,9 @@ struct CoroaAmpEditor::Impl
     std::array<juce::Rectangle<int>, 8> slots; // posicoes na tela, da esquerda para a direita // mesma ordem do enum View
     std::array<Card, CoroaAmpProcessor::numScenes> scenes;
     Card tapCard, tunerCard;
+    juce::Array<juce::File> irFiles, shownIRs;
+    juce::String irSignature;
+    juce::uint32 irScan = 0;
 };
 
 static const char* const onParams[] = { nullptr, "compOn", "driveOn", "ampOn", "cabOn", "modOn", "delayOn", "reverbOn" };
@@ -281,6 +319,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
         s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         s.setPopupDisplayEnabled (true, true, this);
+        s.getProperties().set ("midi", ids[i]);
         addAndMakeVisible (s);
         impl->attachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (processor.apvts, ids[i], s);
         auto& l = impl->labels[i];
@@ -291,8 +330,8 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
         addAndMakeVisible (l);
     }
 
-    for (auto* b : { &impl->prev, &impl->next, &impl->preset, &impl->saveButton, &impl->mute, &impl->power,
-                     &impl->loadNam, &impl->clearNam, &impl->loadIr })
+    for (juce::Button* b : std::initializer_list<juce::Button*> { &impl->prev, &impl->next, &impl->preset, &impl->saveButton,
+                             &impl->mute, &impl->power, &impl->loadNam, &impl->clearNam, &impl->loadIr })
         addAndMakeVisible (*b);
     impl->prev.onClick = [this] { stepPreset (-1); };
     impl->next.onClick = [this] { stepPreset (1); };
@@ -314,6 +353,10 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     impl->modelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
         processor.apvts, "ampModel", impl->modelBox);
     impl->cabBox.onChange = [this] { chooseCab(); };
+    impl->mute.getProperties().set ("midi", "mute");
+    impl->tapButton.getProperties().set ("midi", "tap");
+    impl->rightClick.onClick = [this] (const juce::MouseEvent& e) { midiMenu (e); };
+    addMouseListener (&impl->rightClick, true); // botao direito em qualquer controle
     addAndMakeVisible (impl->cabBox);
 
     auto toggle = [this] (const char* id)
@@ -366,6 +409,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
             if (i == 0) { processor.tuning = ! processor.tuning.load(); showView (View::tuner); }
             else toggle (onParams[i]);
         };
+        t.getProperties().set ("midi", i == 0 ? "tuner" : onParams[i]);
         if (i > 0)
             t.onDrop = [this, i] (int x) { dropBlock ((int) i, x); };
         addAndMakeVisible (t);
@@ -390,9 +434,9 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     dot (6, 438, 142, 150, "delayFeedback", true);
     dot (6, 162, 372, 150, "delayMix", true);
     dot (6, 438, 372, 150, "delayTone", true);
-    dot (5, 162, 142, 150, "modRate", true);
-    dot (5, 438, 142, 150, "modDepth", true);
-    dot (5, 300, 270, 150, "modMix", true);
+    dot (5, 162, 142, 150, "chorusRate", true);
+    dot (5, 438, 142, 150, "chorusDepth", true);
+    dot (5, 300, 270, 150, "chorusMix", true);
     dot (7, 162, 142, 150, "reverbMix", true);
     dot (7, 438, 142, 150, "reverbSize", true);
     dot (7, 162, 372, 150, "reverbTone", true);
@@ -403,10 +447,13 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
         auto& c = impl->scenes[(size_t) i];
         c.mark = juce::String::charToString ((juce::juce_wchar) ('A' + i));
         c.title = sceneNames[i];
+        c.getProperties().set ("midi", "scene:" + juce::String (i));
         c.onClick = [this, i] { processor.applyScene (i); refresh(); };
         addAndMakeVisible (c);
     }
     impl->tapCard.mark = "TAP";
+    impl->tapCard.getProperties().set ("midi", "tap");
+    impl->tunerCard.getProperties().set ("midi", "tuner");
     impl->tapCard.detail = "toque no tempo";
     impl->tapCard.onClick = [this] { processor.tap(); refresh(); };
     impl->tunerCard.onClick = [this] { processor.tuning = ! processor.tuning.load();
@@ -489,13 +536,26 @@ void CoroaAmpEditor::refresh()
     impl->knobs[9].setVisible (view == View::amp && topBoost);
     impl->labels[9].setVisible (view == View::amp && topBoost);
 
+    const char* prefixes[] = { "chorus", "detune", "rotary", "tremolo" };
+    juce::StringArray mods;
+    for (int t = 0; t < 4; ++t)
+        if (on ((juce::String (prefixes[t]) + "On").toRawUTF8()))
+            mods.add (processor.apvts.getParameter (juce::String (prefixes[t]) + "On")->getName (20));
+    const juce::String modDetail = mods.size() > 1 ? juce::String (mods.size()) + " efeitos"
+                                 : mods.isEmpty() ? juce::String ("nenhum") : mods[0];
+    const juce::String edited (prefixes[impl->modPanel->selectedType()]);
+    auto& modDots = impl->tiles[5].dots;
+    modDots[0].param = processor.apvts.getParameter (edited + "Rate");
+    modDots[1].param = processor.apvts.getParameter (edited + "Depth");
+    modDots[2].param = processor.apvts.getParameter (edited + "Mix");
+
     const juce::String details[] = {
         tuning ? "mudo" : "desligado",
         juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("compSustain")->load())) + "%",
         juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("drive")->load())) + "%",
         captureName,
         processor.getCabChoice().isEmpty() ? "simples" : "IR",
-        processor.apvts.getParameter ("modType")->getCurrentValueAsText(),
+        modDetail,
         juce::String (juce::roundToInt (processor.currentDelayMs.load())) + " ms",
         juce::String (on ("reverbSwell") ? "Swell + " : "") + (on ("reverbType") ? "Cloud " : "Room ")
             + juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("reverbMix")->load())) + "%" };
@@ -513,9 +573,10 @@ void CoroaAmpEditor::refresh()
     impl->power.setToggleState (viewOn, juce::dontSendNotification);
     impl->mute.setToggleState (processor.muted.load(), juce::dontSendNotification);
     const double bpm = processor.currentBpm.load(); // pisca no tempo
-    impl->tapButton.setButtonText ("TAP  " + juce::String (juce::roundToInt (bpm)));
-    impl->tapButton.setToggleState (std::fmod (juce::Time::getMillisecondCounterHiRes(), 60000.0 / bpm) < 90.0,
-                                    juce::dontSendNotification);
+    impl->tapButton.setButtonText ("   TAP  " + juce::String (juce::roundToInt (bpm)));
+    impl->tapButton.beat = std::fmod (juce::Time::getMillisecondCounterHiRes(), 60000.0 / bpm) < 90.0;
+    impl->tapButton.repaint();
+    impl->power.getProperties().set ("midi", view == View::tuner ? "tuner" : onParams[(int) view]);
 
     const auto files = CoroaAmpProcessor::presetFiles();
     const auto name = processor.getPresetName();
@@ -539,26 +600,42 @@ void CoroaAmpEditor::refresh()
     impl->tapCard.repaint();
     impl->tunerCard.repaint();
 
-    // lista de caixas
+    // lista de caixas: embutidas + arquivos das pastas (relidas a cada 2 s)
     auto& box = impl->cabBox;
-    const auto irs = CoroaAmpProcessor::embeddedIRs();
-    const auto choice = processor.getCabChoice();
-    const bool userFile = choice.isNotEmpty() && ! choice.startsWith ("embutido:");
-    if (! box.isPopupActive())
+    if (view == View::cab && ! box.isPopupActive())
     {
-        if (box.getNumItems() != 1 + irs.size() + (userFile ? 1 : 0)
-            || (userFile && box.getItemText (box.getNumItems() - 1) != processor.getCabIRFile().getFileNameWithoutExtension()))
+        const auto irs = CoroaAmpProcessor::embeddedIRs();
+        const auto choice = processor.getCabChoice();
+        const bool userFile = choice.isNotEmpty() && ! choice.startsWith ("embutido:");
+        const auto current = processor.getCabIRFile();
+        const auto now = juce::Time::getMillisecondCounter();
+        if (now - impl->irScan > 2000 || box.getNumItems() == 0)
         {
+            impl->irScan = now;
+            impl->irFiles = CoroaAmpProcessor::irFiles();
+        }
+        auto listed = impl->irFiles;
+        if (userFile)
+            listed.addIfNotAlreadyThere (current);
+        juce::String signature = irs.joinIntoString ("|");
+        for (const auto& f : listed)
+            signature << "|" << f.getFullPathName();
+        if (signature != impl->irSignature || box.getNumItems() == 0)
+        {
+            impl->irSignature = signature;
             box.clear (juce::dontSendNotification);
             box.addItem ("Caixa simples", 1);
             for (int i = 0; i < irs.size(); ++i)
                 box.addItem (irs[i].upToLastOccurrenceOf (".", false, false), i + 2);
-            if (userFile)
-                box.addItem (processor.getCabIRFile().getFileNameWithoutExtension(), 1000);
+            for (int i = 0; i < listed.size(); ++i)
+                box.addItem (listed[i].getFileNameWithoutExtension(), i + 100);
+            box.addSeparator();
+            box.addItem ("Abrir a pasta de IRs...", 2000);
         }
-        box.setSelectedId (userFile ? 1000 : choice.isEmpty() ? 1
+        box.setSelectedId (userFile ? listed.indexOf (current) + 100 : choice.isEmpty() ? 1
                              : irs.indexOf (choice.fromFirstOccurrenceOf (":", false, false)) + 2,
                            juce::dontSendNotification);
+        impl->shownIRs = listed;
     }
     layoutChain(); // a ordem pode mudar (preset ou projeto aberto)
     repaint (chainArea);
@@ -572,8 +649,77 @@ void CoroaAmpEditor::chooseCab()
     const auto irs = CoroaAmpProcessor::embeddedIRs();
     if (id == 1)
         processor.clearCabIR();
+    else if (id == 2000)
+    {
+        CoroaAmpProcessor::irFolder().createDirectory();
+        CoroaAmpProcessor::irFolder().revealToUser();
+    }
+    else if (id >= 100 && id - 100 < impl->shownIRs.size())
+        showError (processor.loadCabIR (impl->shownIRs[id - 100]));
     else if (id >= 2 && id - 2 < irs.size())
         showError (processor.useEmbeddedIR (irs[id - 2]));
+    refresh();
+}
+
+// Menu do botao direito: aprender ou remover o MIDI de um controle.
+void CoroaAmpEditor::midiMenu (const juce::MouseEvent& e)
+{
+    juce::String target;
+    for (auto* c = e.eventComponent; c != nullptr && c != this && target.isEmpty(); c = c->getParentComponent())
+    {
+        if (auto* painted = dynamic_cast<MidiTargets*> (c))
+            target = painted->midiTargetAt (c->getLocalPoint (e.eventComponent, e.position));
+        if (target.isEmpty())
+            target = c->getProperties()["midi"].toString();
+    }
+    if (target.isEmpty())
+    {
+        if (processor.midiLearnTarget().isNotEmpty())
+            processor.midiLearn ({});
+        return;
+    }
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader (midiName (target));
+    if (processor.midiLearnTarget() == target)
+        menu.addItem (1, "Cancelar MIDI Learn");
+    else
+        menu.addItem (2, "MIDI Learn");
+    const auto mapped = processor.midiDescription (target);
+    if (mapped.isNotEmpty())
+    {
+        menu.addItem (3, "Remover MIDI (" + mapped + ")");
+        if (dynamic_cast<juce::AudioParameterBool*> (processor.apvts.getParameter (target)) != nullptr
+            && processor.midiUsesCC (target))
+            menu.addItem (4, "Botao com trava (127 liga, 0 desliga)", true, processor.midiFollows (target));
+    }
+    menu.addSeparator();
+    menu.addItem (5, "Limpar todo o MIDI");
+    menu.showMenuAsync (juce::PopupMenu::Options(),
+        [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), target] (int choice)
+        {
+            if (safe == nullptr || choice == 0)
+                return;
+            auto& p = safe->processor;
+            if (choice == 1) p.midiLearn ({});
+            if (choice == 2) p.midiLearn (target);
+            if (choice == 3) p.midiForget (target);
+            if (choice == 4) p.setMidiFollows (target, ! p.midiFollows (target));
+            if (choice == 5) p.midiForgetAll();
+            safe->refresh();
+        });
+}
+
+juce::String CoroaAmpEditor::midiName (const juce::String& target) const
+{
+    if (target.startsWith ("scene:"))
+        return "Cena " + juce::String::charToString ((juce::juce_wchar) ('A' + target.getTrailingIntValue()));
+    if (target == "tap")   return "Tap tempo";
+    if (target == "tuner") return "Afinador";
+    if (target == "mute")  return "Mute";
+    if (auto* p = processor.apvts.getParameter (target))
+        return p->getName (40);
+    return target;
 }
 
 void CoroaAmpEditor::showError (const juce::Result& result)
@@ -757,6 +903,27 @@ void CoroaAmpEditor::resized()
         c.setBounds (row.removeFromLeft (cw));
     impl->tapCard.setBounds (row.removeFromLeft (cw));
     impl->tunerCard.setBounds (row.removeFromLeft (cw));
+}
+
+// Faixa sobre o titulo da cadeia enquanto aprende (e logo depois).
+void CoroaAmpEditor::paintOverChildren (juce::Graphics& g)
+{
+    const auto target = processor.midiLearnTarget();
+    juce::String message;
+    if (target.isNotEmpty())
+        message = "MIDI LEARN: pise no botao para \"" + midiName (target) + "\""
+                + (processor.midiStatus.isEmpty() ? juce::String ("  (botao direito cancela)")
+                                                  : "  -  recebido: " + processor.midiStatus);
+    else if (processor.midiStatus.isNotEmpty() && juce::Time::getMillisecondCounter() - processor.midiStatusTime < 2500)
+        message = "MIDI recebido: " + processor.midiStatus;
+    if (message.isEmpty())
+        return;
+    const auto bar = chainArea.withHeight (24).reduced (16, 2);
+    g.setColour (target.isNotEmpty() ? gold : panelMid);
+    g.fillRoundedRectangle (bar.toFloat(), 5.0f);
+    g.setColour (target.isNotEmpty() ? bgDark : cream);
+    g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+    g.drawText (message, bar, juce::Justification::centred);
 }
 
 void CoroaAmpEditor::layoutChain()

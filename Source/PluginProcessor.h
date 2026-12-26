@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "CloudReverb.h"
@@ -10,11 +11,11 @@
 #include "CleanBoutiqueAmp.h"
 #include "BritChimeAmp.h"
 
-class CoroaAmpProcessor final : public juce::AudioProcessor
+class CoroaAmpProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater
 {
 public:
     CoroaAmpProcessor();
-    ~CoroaAmpProcessor() override = default;
+    ~CoroaAmpProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -25,7 +26,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return "Coroa Amp"; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 20.0; }
@@ -80,8 +81,22 @@ public:
     Order getOrder() const;
     void setOrder (const Order&);
 
-    // Troca o efeito do pedal MOD: cada um guarda os proprios ajustes.
-    void selectModType (int type);
+    // Arquivos de IR em assets/local e na pasta IRs do usuario
+    static juce::File irFolder();
+    static juce::Array<juce::File> irFiles();
+
+    // MIDI Learn (chamar na thread da interface). Alvos: id de parametro,
+    // "scene:0" a "scene:4", "tap", "tuner" ou "mute".
+    void midiLearn (const juce::String& target); // vazio cancela
+    juce::String midiLearnTarget() const { return learnTarget; }
+    void midiForget (const juce::String& target);
+    void midiForgetAll();
+    juce::String midiDescription (const juce::String& target) const; // vazio = sem MIDI
+    bool midiUsesCC (const juce::String& target) const;
+    bool midiFollows (const juce::String& target) const;
+    void setMidiFollows (const juce::String& target, bool follow);
+    juce::String midiStatus;       // ultima mensagem recebida
+    uint32_t midiStatusTime = 0;
 
     void tap();                    // tap tempo do delay
     float detectPitch() const;     // Hz, ou 0 sem nota clara
@@ -98,7 +113,20 @@ private:
     void processDelay (int num, bool stereoOut);
     void processReverb (int num);
     void loadOrder();
-    void rememberModSettings();
+    void upgradeModState (const juce::XmlElement&);
+
+    struct MidiEvent { int kind = 0, channel = 1, number = 0, value = 0; }; // kind: CC, PC, nota
+    struct Mapping { int kind = 0, channel = 1, number = 0; bool follow = false; };
+    void readMidi (const juce::MidiBuffer&);
+    void handleAsyncUpdate() override;
+    void handleMidi (const MidiEvent&);
+    void runMidiAction (const juce::String& target, const Mapping&, const MidiEvent&);
+    void saveMidiMap() const;
+    void loadMidiMap();
+    juce::AbstractFifo midiFifo { 64 };
+    std::array<MidiEvent, 64> midiQueue {};
+    std::map<juce::String, Mapping> midiMap;
+    juce::String learnTarget;
     void updateTone();
     void updateDelayTime();
     void ensureScenes();
@@ -128,7 +156,7 @@ private:
     CloudReverb cloud;
     Swell swell;
     Compressor compressor;
-    Modulation modulation;
+    std::array<Modulation, 4> modulation; // chorus, detune, rotary, tremolo
     std::atomic<bool> tapped { false };
     std::atomic<uint32_t> packedOrder { 0x543210u }; // 4 bits por posicao
     juce::AudioBuffer<float> work; // sinal que percorre a cadeia
@@ -137,7 +165,8 @@ private:
 
     juce::SmoothedValue<float> inGain, outGain, driveAmount, delayMixS, delaySamples, levelGain, ampGainS;
     float gateEnv = 0.0f, gateGain = 1.0f;
-    std::array<float, 2> delayDamp {};
+    std::array<float, 2> delayDamp {}, delayDamp2 {}, delayLow {};
+    double delayPhase = 0.0;
     int activeInput = 0;
     juce::AudioBuffer<float> cabDry, swellGain;
     double currentSampleRate = 48000.0;

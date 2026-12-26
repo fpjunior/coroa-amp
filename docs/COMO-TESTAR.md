@@ -70,10 +70,10 @@ Para clean de worship: SUSTAIN 50, ATTACK 12, BLEND 80.
 AMP e CAB andam juntos; o afinador fica sempre no começo. A ordem é salva no preset. Drive e amp são mono:
 o que estiver antes deles em estéreo (mod, delay, reverb) é somado em mono.
 
-**MOD:** CHORUS, DETUNE, ROTARY (SPEED de lento a rápido) ou TREMOLO; knobs RATE, DEPTH e MIX.
-Vem desligado. Cada efeito lembra os próprios ajustes: ao voltar para ele, os knobs voltam como estavam
-(use SALVAR para guardar no preset).
-Com a chave **SYNC** ligada, o RATE vira figura (1/1 a 1/16) e segue o andamento; o footswitch da direita é o TAP.
+**MOD:** CHORUS, DETUNE, ROTARY (SPEED de lento a rápido) e TREMOLO podem ser **somados**. A luz de cada
+um liga/desliga; o nome escolhe qual os knobs ajustam, e cada efeito guarda os próprios valores. O
+footswitch da esquerda liga o pedal todo. Vem desligado. Com a chave **SYNC**, o RATE vira figura
+(1/1 a 1/16); o footswitch da direita é o TAP.
 
 **TAP global:** o botão TAP no topo (ou o cartão TAP embaixo) marca o andamento usado pelo delay e pelo MOD
 com SYNC. Dentro da DAW vale o andamento dela.
@@ -101,3 +101,26 @@ Uma unica convolucao de caixa fica ativa (IR embutido ou carregado); sem IR, val
 caixa embutida por filtros. Para tocar com o minimo de atraso: buffer **64** (ou 32,
 se nao estalar), sample rate **48000 Hz**, **Direct Monitor desligado** na Scarlett
 Solo, fone com fio e apps pesados fechados.
+
+## Controlador MIDI (M-Vave Chocolate)
+
+1. Conecte por USB (ou Bluetooth: app Configuração de Áudio MIDI → Estúdio MIDI → Bluetooth).
+2. No app Coroa Amp: **Options → Audio/MIDI Settings** → marque o controlador em **MIDI Inputs**.
+3. Clique com o **botão direito** no footswitch, knob, bloco da cadeia, cena, TAP ou MUTE → **MIDI Learn**.
+4. Pise no botão do controlador. Pronto.
+
+- Funciona com Program Change, CC e nota. Cada pisada alterna liga/desliga.
+- Se o botão estiver configurado com trava (manda 127 e depois 0, um por pisada), marque no menu
+  **Botão com trava**.
+- Knobs aceitam pedal de expressão (CC).
+- O mapeamento fica salvo no computador e vale para todos os presets.
+- No Logic, o AU agora aparece como efeito controlado por MIDI (*MIDI-controlled Effects*).
+
+**IRs:** a lista do gabinete mostra os embutidos, os arquivos em `assets/local` e os da pasta aberta por
+**Abrir a pasta de IRs**.
+
+## Tipos de delay
+
+No pedal de delay, escolha **Digital** (repetições limpas, o som de antes), **Analógico** (escuras,
+mornas, saturando de leve) ou **Modulado** (o tempo balança e as repetições abrem como um chorus).
+Cada cena guarda o tipo, e o botão do controlador também pode trocar (botão direito → MIDI Learn).

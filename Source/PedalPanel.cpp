@@ -16,6 +16,7 @@ PedalPanel::PedalPanel (CoroaAmpProcessor& p, const juce::Image& art, const juce
         s->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         s->setPopupDisplayEnabled (true, true, this);
         s->getProperties().set ("pedal", true);
+        s->getProperties().set ("midi", k.paramId);
         addAndMakeVisible (s);
         attachments.add (new juce::AudioProcessorValueTreeState::SliderAttachment (processor.apvts, k.paramId, *s));
     }
@@ -74,9 +75,14 @@ void PedalPanel::paint (juce::Graphics& g)
     g.fillEllipse (lamp);
 }
 
+juce::String PedalPanel::midiTargetAt (juce::Point<float> p) const
+{
+    return onPedal (235, 637, 130, 130).contains (p) ? juce::String (onId) : juce::String();
+}
+
 void PedalPanel::mouseDown (const juce::MouseEvent& e)
 {
-    if (! onPedal (235, 637, 130, 130).contains (e.position))
+    if (e.mods.isPopupMenu() || ! onPedal (235, 637, 130, 130).contains (e.position))
         return;
     if (auto* param = processor.apvts.getParameter (onId))
     {

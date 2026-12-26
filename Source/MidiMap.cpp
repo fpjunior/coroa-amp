@@ -1,0 +1,191 @@
+// MIDI Learn: liga mensagens do controlador (PC, CC ou nota) a controles do plugin.
+#include "PluginProcessor.h"
+
+namespace
+{
+juce::File midiFile()
+{
+    return CoroaAmpProcessor::presetFolder().getParentDirectory().getChildFile ("midi.xml");
+}
+
+const char* const kindNames[] = { "CC", "PC", "Nota" };
+}
+
+// Thread de audio: so copia as mensagens para a fila.
+void CoroaAmpProcessor::readMidi (const juce::MidiBuffer& midi)
+{
+    bool queued = false;
+    for (const auto metadata : midi)
+    {
+        const auto m = metadata.getMessage();
+        MidiEvent e;
+        if (m.isController())         e = { 0, m.getChannel(), m.getControllerNumber(), m.getControllerValue() };
+        else if (m.isProgramChange()) e = { 1, m.getChannel(), m.getProgramChangeNumber(), 127 };
+        else if (m.isNoteOn())        e = { 2, m.getChannel(), m.getNoteNumber(), 127 };
+        else continue;
+        const auto scope = midiFifo.write (1);
+        if (scope.blockSize1 > 0)
+        {
+            midiQueue[(size_t) scope.startIndex1] = e;
+            queued = true;
+        }
+    }
+    if (queued)
+        triggerAsyncUpdate();
+}
+
+void CoroaAmpProcessor::handleAsyncUpdate()
+{
+    while (midiFifo.getNumReady() > 0)
+    {
+        MidiEvent e;
+        {
+            const auto scope = midiFifo.read (1);
+            e = midiQueue[(size_t) scope.startIndex1];
+        }
+        handleMidi (e);
+    }
+}
+
+void CoroaAmpProcessor::handleMidi (const MidiEvent& e)
+{
+    midiStatus = juce::String (kindNames[e.kind]) + " " + juce::String (e.number)
+               + (e.kind == 0 ? " = " + juce::String (e.value) : juce::String())
+               + " (canal " + juce::String (e.channel) + ")";
+    midiStatusTime = juce::Time::getMillisecondCounter();
+
+    auto* param = apvts.getParameter (learnTarget);
+    const bool isSwitch = dynamic_cast<juce::AudioParameterBool*> (param) != nullptr
+                       || dynamic_cast<juce::AudioParameterChoice*> (param) != nullptr;
+    const bool continuous = param != nullptr && ! isSwitch;
+
+    if (learnTarget.isNotEmpty())
+    {
+        // botoes: ignora o "soltar" (CC com valor baixo). Knobs: so CC serve.
+        if (continuous ? e.kind != 0 : (e.kind == 0 && e.value < 64))
+            return;
+        for (auto it = midiMap.begin(); it != midiMap.end();) // uma mensagem, um controle
+            if (it->second.kind == e.kind && it->second.channel == e.channel && it->second.number == e.number)
+                it = midiMap.erase (it);
+            else
+                ++it;
+        midiMap[learnTarget] = { e.kind, e.channel, e.number, false };
+        learnTarget.clear();
+        saveMidiMap();
+        return;
+    }
+
+    for (const auto& [target, m] : midiMap)
+        if (m.kind == e.kind && m.channel == e.channel && m.number == e.number)
+        {
+            runMidiAction (target, m, e);
+            break;
+        }
+}
+
+void CoroaAmpProcessor::runMidiAction (const juce::String& target, const Mapping& mapping, const MidiEvent& e)
+{
+    const bool press = e.kind != 0 || e.value >= 64;
+    if (target.startsWith ("scene:")) { if (press) applyScene (target.getTrailingIntValue()); return; }
+    if (target == "tap")              { if (press) tap(); return; }
+    if (target == "tuner")            { if (press) tuning = ! tuning.load(); return; }
+    if (target == "mute")             { if (press) muted = ! muted.load(); return; }
+
+    auto* param = apvts.getParameter (target);
+    if (param == nullptr)
+        return;
+    auto set = [param] (float normalised)
+    {
+        param->beginChangeGesture();
+        param->setValueNotifyingHost (normalised);
+        param->endChangeGesture();
+    };
+    if (dynamic_cast<juce::AudioParameterBool*> (param) != nullptr)
+    {
+        if (mapping.follow && e.kind == 0) set (e.value >= 64 ? 1.0f : 0.0f);
+        else if (press)                    set (param->getValue() > 0.5f ? 0.0f : 1.0f);
+    }
+    else if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (param))
+    {
+        if (press)
+            set (param->convertTo0to1 ((float) ((choice->getIndex() + 1) % choice->choices.size())));
+    }
+    else if (e.kind == 0)
+        set ((float) e.value / 127.0f);
+}
+
+void CoroaAmpProcessor::midiLearn (const juce::String& target)
+{
+    learnTarget = target;
+    midiStatus.clear();
+}
+
+void CoroaAmpProcessor::midiForget (const juce::String& target)
+{
+    midiMap.erase (target);
+    saveMidiMap();
+}
+
+void CoroaAmpProcessor::midiForgetAll()
+{
+    midiMap.clear();
+    learnTarget.clear();
+    saveMidiMap();
+}
+
+juce::String CoroaAmpProcessor::midiDescription (const juce::String& target) const
+{
+    const auto it = midiMap.find (target);
+    if (it == midiMap.end())
+        return {};
+    return juce::String (kindNames[it->second.kind]) + " " + juce::String (it->second.number)
+         + ", canal " + juce::String (it->second.channel);
+}
+
+bool CoroaAmpProcessor::midiUsesCC (const juce::String& target) const
+{
+    const auto it = midiMap.find (target);
+    return it != midiMap.end() && it->second.kind == 0;
+}
+
+bool CoroaAmpProcessor::midiFollows (const juce::String& target) const
+{
+    const auto it = midiMap.find (target);
+    return it != midiMap.end() && it->second.follow;
+}
+
+void CoroaAmpProcessor::setMidiFollows (const juce::String& target, bool follow)
+{
+    if (const auto it = midiMap.find (target); it != midiMap.end())
+    {
+        it->second.follow = follow;
+        saveMidiMap();
+    }
+}
+
+// O mapeamento e do computador (nao do preset): vale para todos os presets.
+void CoroaAmpProcessor::saveMidiMap() const
+{
+    juce::XmlElement root ("MIDI");
+    for (const auto& [target, m] : midiMap)
+    {
+        auto* e = root.createNewChildElement ("MAP");
+        e->setAttribute ("target", target);
+        e->setAttribute ("kind", m.kind);
+        e->setAttribute ("channel", m.channel);
+        e->setAttribute ("number", m.number);
+        e->setAttribute ("follow", m.follow);
+    }
+    const auto file = midiFile();
+    file.getParentDirectory().createDirectory();
+    root.writeTo (file);
+}
+
+void CoroaAmpProcessor::loadMidiMap()
+{
+    midiMap.clear();
+    if (auto root = juce::XmlDocument::parse (midiFile()))
+        for (auto* e : root->getChildIterator())
+            midiMap[e->getStringAttribute ("target")] = { juce::jlimit (0, 2, e->getIntAttribute ("kind")),
+                e->getIntAttribute ("channel"), e->getIntAttribute ("number"), e->getBoolAttribute ("follow") };
+}

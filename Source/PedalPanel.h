@@ -1,8 +1,9 @@
 #pragma once
+#include "MidiTargets.h"
 #include "PluginProcessor.h"
 
 // Pedal stompbox (drive e compressor): imagem 600x820, knobs e um footswitch.
-class PedalPanel final : public juce::Component
+class PedalPanel final : public juce::Component, public MidiTargets
 {
 public:
     struct Knob { const char* paramId; const char* name; float x, y; }; // centro na imagem
@@ -12,6 +13,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    juce::String midiTargetAt (juce::Point<float>) const override;
 
 private:
     juce::Rectangle<float> pedalBounds() const;
