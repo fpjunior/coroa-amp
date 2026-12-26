@@ -31,6 +31,8 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     juce::AudioProcessorValueTreeState apvts;
+    std::atomic<float> inputLevel { 0.0f };  // pico de entrada p/ medidor
+    std::atomic<float> outputLevel { 0.0f }; // pico de saida p/ medidor
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();

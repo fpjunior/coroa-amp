@@ -1,13 +1,14 @@
 #pragma once
 #include "PluginProcessor.h"
 
-class CoroaAmpEditor final : public juce::AudioProcessorEditor
+class CoroaAmpEditor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
     explicit CoroaAmpEditor (CoroaAmpProcessor&);
     ~CoroaAmpEditor() override = default;
     void paint (juce::Graphics&) override;
     void resized() override;
+    void timerCallback() override { repaint(); }
 
 private:
     CoroaAmpProcessor& processor;

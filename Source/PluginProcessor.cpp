@@ -60,9 +60,31 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 {
     juce::ScopedNoDenormals noDenormals;
 
-    // Guitarra entra mono: duplica pro outro lado pra nao sair so num ouvido.
-    if (getTotalNumInputChannels() == 1 && buffer.getNumChannels() > 1)
-        buffer.copyFrom (1, 0, buffer, 0, 0, buffer.getNumSamples());
+    // Guitarra entra mono num canal so (ex.: entrada 2 da Scarlett Solo).
+    // Se um lado esta mudo e o outro tem sinal, duplica o lado com sinal.
+    if (buffer.getNumChannels() > 1)
+    {
+        float peak[2] = { 0.0f, 0.0f };
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const auto* d = buffer.getReadPointer (ch);
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+                peak[ch] = juce::jmax (peak[ch], std::abs (d[i]));
+        }
+        inputLevel.store (juce::jmax (peak[0], peak[1]));
+        if (peak[0] > 0.0001f && peak[1] <= peak[0] * 0.01f)
+            buffer.copyFrom (1, 0, buffer, 0, 0, buffer.getNumSamples());
+        else if (peak[1] > 0.0001f && peak[0] <= peak[1] * 0.01f)
+            buffer.copyFrom (0, 0, buffer, 1, 0, buffer.getNumSamples());
+    }
+    else if (buffer.getNumChannels() == 1)
+    {
+        float peak = 0.0f;
+        const auto* d = buffer.getReadPointer (0);
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            peak = juce::jmax (peak, std::abs (d[i]));
+        inputLevel.store (peak);
+    }
     for (int ch = getTotalNumInputChannels(); ch < buffer.getNumChannels(); ++ch)
         if (ch > 1)
             buffer.clear (ch, 0, buffer.getNumSamples());
@@ -120,6 +142,14 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             data[i] = x * outGain;
         }
     }
+    float outPeak = 0.0f;
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    {
+        const auto* d = buffer.getReadPointer (ch);
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            outPeak = juce::jmax (outPeak, std::abs (d[i]));
+    }
+    outputLevel.store (outPeak);
 }
 
 juce::AudioProcessorEditor* CoroaAmpProcessor::createEditor()

@@ -37,6 +37,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     outputAtt = std::make_unique<SliderAttachment> (processor.apvts, "outputGain", outputSlider);
 
     setSize (920, 340);
+    startTimerHz (24); // medidores de entrada/saida
 }
 
 void CoroaAmpEditor::paint (juce::Graphics& g)
@@ -51,6 +52,26 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     g.drawText ("timbres do Junior Coroa para culto e palco",
                 getLocalBounds().withTrimmedTop (52).removeFromTop (24),
                 juce::Justification::centred, false);
+
+    // Medidores IN/OUT: se o IN nao mexer, o sinal nao esta chegando ao plugin.
+    auto meter = [&g] (juce::Rectangle<int> area, const char* name, float level)
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.8f));
+        g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+        g.drawText (name, area.removeFromLeft (34), juce::Justification::centredRight, false);
+        area.removeFromLeft (6);
+        g.setColour (juce::Colour (0xff1a3527));
+        g.fillRoundedRectangle (area.toFloat(), 3.0f);
+        const float shown = juce::jlimit (0.0f, 1.0f, level);
+        if (shown > 0.001f)
+        {
+            g.setColour (shown > 0.9f ? juce::Colours::red : juce::Colour (0xffd4af37));
+            g.fillRoundedRectangle (area.withWidth (juce::jmax (3, (int) (area.getWidth() * shown))).toFloat(), 3.0f);
+        }
+    };
+    auto meters = getLocalBounds().removeFromBottom (34).reduced (30, 0);
+    meter (meters.removeFromTop (14), "IN", processor.inputLevel.load());
+    meter (meters.removeFromTop (14).withTrimmedTop (2), "OUT", processor.outputLevel.load());
 }
 
 void CoroaAmpEditor::resized()
