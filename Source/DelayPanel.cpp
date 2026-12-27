@@ -48,7 +48,7 @@ juce::Rectangle<float> DelayPanel::onPedal (float x, float y, float w, float h) 
 
 juce::Rectangle<float> DelayPanel::typeArea (int type) const
 {
-    return onPedal (140.0f + 232.0f * (float) type, 34, 216, 52);
+    return onPedal (90.0f + 198.0f * (float) type, 34, 186, 52);
 }
 
 juce::Rectangle<float> DelayPanel::figureArea (int side, int figure) const
@@ -97,8 +97,8 @@ void DelayPanel::paint (juce::Graphics& g)
         text (label, area, height, cream.withAlpha (selected ? 1.0f : 0.85f));
     };
 
-    const char* types[] = { "DIGITAL", "ANAL\xc3\x93GICO", "MULTI HEAD" };
-    for (int i = 0; i < 3; ++i)
+    const char* types[] = { "DIGITAL", "ANAL\xc3\x93GICO", "MULTI HEAD", "REVERSE" };
+    for (int i = 0; i < 4; ++i)
         button (typeArea (i), juce::String::fromUTF8 (types[i]), i == type, 27);
 
     const double ms = processor.currentDelayMs.load();
@@ -186,7 +186,7 @@ juce::String DelayPanel::midiTargetAt (juce::Point<float> p) const
     if (onPedal (170, 320, 120, 110).contains (p)) return "delaySync";
     if (onPedal (340, 320, 120, 110).contains (p)) return "delayPing";
     if (onPedal (510, 320, 120, 110).contains (p)) return "delayMod";
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
         if (typeArea (i).contains (p)) return "delayType";
     if (choice ("delayType") == 2)
         for (int i = 0; i < 7; ++i)
@@ -209,7 +209,7 @@ void DelayPanel::mouseDown (const juce::MouseEvent& e)
         set (target.toRawUTF8(), isOn (target.toRawUTF8()) ? 0.0f : 1.0f);
     else
     {
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < 4; ++i)
             if (typeArea (i).contains (p))
                 set ("delayType", (float) i);
         if (choice ("delayType") == 2)

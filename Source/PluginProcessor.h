@@ -4,8 +4,10 @@
 #include <juce_dsp/juce_dsp.h>
 #include "CloudReverb.h"
 #include "Compressor.h"
+#include "DelayEngine.h"
 #include "Modulation.h"
 #include "NamSlot.h"
+#include "ReverbEngine.h"
 #include "Swell.h"
 #include "TopBoostAmp.h"
 #include "CleanBoutiqueAmp.h"
@@ -117,6 +119,8 @@ private:
     void makeStereo (int num);
     void processDrive (int num);
     void processAmp (int num);
+    void rotateTails();
+    void applyDip (int num);
     void processDelay (int num, bool stereoOut);
     void processReverb (int num);
     void loadOrder();
@@ -158,9 +162,23 @@ private:
     juce::dsp::IIR::Filter<float> drivePre, driveTone, ampTight, ampTone, dcBlock;
     juce::dsp::IIR::Filter<float> cabHP, cabBody, cabBite, cabLP1, cabLP2; // caixa embutida
     juce::dsp::IIR::Filter<float> bassF, midF, trebleF, presenceF;
-    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayLine; // 2 canais
-    juce::dsp::Reverb reverb;
-    CloudReverb cloud;
+    // caudas: um motor ativo e os anteriores terminando de soar
+    static constexpr int numTails = 3;
+    std::array<DelayEngine, numTails> delays;
+    std::array<ReverbEngine, numTails> reverbs;
+    int activeTail = 0;
+    std::atomic<int> switching { 0 };
+    std::atomic<uint32_t> switchSerial { 0 };
+    uint32_t seenSerial = 0;
+    struct Switching // marca uma troca de cena/preset enquanto os ajustes mudam
+    {
+        CoroaAmpProcessor& owner;
+        explicit Switching (CoroaAmpProcessor& o) : owner (o) { ++owner.switching; }
+        ~Switching() { ++owner.switchSerial; --owner.switching; }
+    };
+    std::atomic<bool> loadingFiles { false };
+    float dip = 1.0f;
+    juce::AudioBuffer<float> timeInput;
     Swell swell;
     Compressor compressor;
     std::array<Modulation, 4> modulation; // chorus, detune, rotary, tremolo
@@ -170,10 +188,8 @@ private:
     bool stereo = false;
     juce::dsp::Limiter<float> limiter;
 
-    juce::SmoothedValue<float> inGain, outGain, driveAmount, delayMixS, delaySamples, delaySamplesR, levelGain, ampGainS;
+    juce::SmoothedValue<float> inGain, outGain, driveAmount, levelGain, ampGainS;
     float gateEnv = 0.0f, gateGain = 1.0f;
-    std::array<float, 2> delayDamp {}, delayDamp2 {}, delayLow {};
-    double delayPhase = 0.0;
     int activeInput = 0;
     juce::AudioBuffer<float> cabDry, swellGain;
     double currentSampleRate = 48000.0;

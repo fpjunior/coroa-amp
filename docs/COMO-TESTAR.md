@@ -67,7 +67,7 @@ Clique em **COMP** (SUSTAIN, LEVEL, ATTACK, BLEND), **DRIVE** (DRIVE, LEVEL, TON
 Para clean de worship: SUSTAIN 50, ATTACK 12, BLEND 80.
 
 **Ordem da cadeia:** arraste um bloco para outra posição, ou abra o bloco e use as setas ao lado de LIGADO.
-AMP e CAB andam juntos; o afinador fica sempre no começo. A ordem é salva no preset. Drive e amp são mono:
+AMP e CAB andam juntos. A ordem é salva no preset. Drive e amp são mono:
 o que estiver antes deles em estéreo (mod, delay, reverb) é somado em mono.
 
 **MOD:** CHORUS, DETUNE, ROTARY (SPEED de lento a rápido) e TREMOLO podem ser **somados**. A luz de cada
@@ -81,7 +81,7 @@ com SYNC. Dentro da DAW vale o andamento dela.
 No reverb, a chave escolhe **ROOM** (sala curta) ou **CLOUD** (ambiência longa e modulada, para worship).
 SHIMMER soma uma oitava acima na cauda e só funciona no CLOUD. No CLOUD a cauda termina sozinha
 ao desligar o pedal ou trocar de cena. A cena **AMBIENTE** já usa o CLOUD.
-A chave **SWELL** corta o ataque: a cada palhetada o volume sai do zero e sobe, como um pedal de volume.
+A chave **SWELL** corta o ataque: a cada nota nova, depois que a anterior caiu, o volume sai do zero e sobe, como um pedal de volume.
 O knob **RISE** define o tempo de subida (0,1 a 3 s). Só funciona com o pedal de reverb ligado. Deixe um
 instante entre as notas; em ligados (hammer-on) o volume não reinicia.
 
@@ -91,7 +91,7 @@ O **GAIN** do amp agora e separado do drive: ajusta o volume que entra na captur
 ## Presets, cenas e afinador
 - **Presets:** toque no nome para escolher, criar ou excluir; setas navegam.
 - **Cenas A-E:** ajuste o som e clique em **SALVAR** para gravar na cena atual. Trocar de cena ou preset sem salvar descarta os ajustes.
-- **MUTE** corta a saida. **AFINADOR** (bloco ou cartao) afina com a saida muda.
+- **MUTE** corta a saida. **AFINADOR** (botão no rodapé) afina com a saida muda.
 - **TAP** marca o tempo do delay.
 - Presets ficam em `~/Library/Application Support/Kralinfo/Coroa Amp/Presets`.
 
@@ -123,9 +123,16 @@ Solo, fone com fio e apps pesados fechados.
 
 ## Delay
 
-- **Digital:** repetições limpas. **Analógico:** escuras, mornas, saturando de leve.
+- **Digital:** repetições fiéis, iguais ao que você tocou, caindo só pelo **FEEDBACK**.
+- **Analógico:** cada volta fica um pouco mais escura e morna, sumindo aos poucos.
+- **Reverse:** repete o trecho de trás para frente; o **TIME** é o tamanho do trecho (até 1,2 s).
 - **Multi Head:** cada lado repete numa figura (**L** e **R**, de 1/16 a 1/2). A batida é o knob
   **BEAT** (ou o TAP); com **SYNC** ligado, vale o BPM (TAP ou DAW). Use fone ou saída estéreo para
   ouvir a diferença entre os lados. **PING** cruza as repetições de um lado para o outro.
 - **MOD:** chave que balança o tempo, em qualquer um dos três, com o knob **DEPTH**.
 - Cada cena guarda esses ajustes, e todos aceitam MIDI Learn.
+
+## Trocar de preset ou cena
+
+A cauda do delay e do reverb anterior continua soando até terminar, com os ajustes que tinha, e o som
+novo começa limpo.

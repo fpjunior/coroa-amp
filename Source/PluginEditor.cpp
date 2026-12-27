@@ -231,7 +231,7 @@ juce::Rectangle<float> fit (juce::Rectangle<int> area, float w, float h)
     return juce::Rectangle<float> (w * s, h * s).withCentre (space.getCentre());
 }
 
-// Posicao dentro da imagem do cabecote (1040x479)
+// Posicao dentro da imagem do cabecote (1040x484)
 juce::Rectangle<int> onAmp (juce::Rectangle<float> amp, float x, float y, float w, float h)
 {
     const float s = amp.getWidth() / 1040.0f;
@@ -269,7 +269,7 @@ struct CoroaAmpEditor::Impl
     std::unique_ptr<PedalPanel> compPanel, drivePanel;
     std::unique_ptr<ReverbPanel> reverbPanel;
     std::array<ChainTile, 8> tiles; // indice = View
-    std::array<juce::Rectangle<int>, 8> slots; // posicoes na tela, da esquerda para a direita // mesma ordem do enum View
+    std::array<juce::Rectangle<int>, 7> slots; // posicoes na tela, da esquerda para a direita
     std::array<Card, CoroaAmpProcessor::numScenes> scenes;
     Card tapCard, tunerCard;
     juce::Array<juce::File> irFiles, shownIRs;
@@ -414,6 +414,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
         if (i > 0)
             t.onDrop = [this, i] (int x) { dropBlock ((int) i, x); };
         addAndMakeVisible (t);
+        t.setVisible (i > 0); // o afinador nao faz parte da cadeia
     }
     auto dot = [this] (size_t tile, float x, float y, float size, const char* id, bool pedal)
     {
@@ -430,7 +431,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     dot (2, 300, 330, 150, "driveTone", true);
     const char* ampIds[] = { "ampGain", "bass", "mid", "treble", "presence", "outputGain" };
     for (int i = 0; i < 6; ++i)
-        dot (3, 225.0f + 90.0f * (float) i, 140.0f, 76.0f, ampIds[i], false);
+        dot (3, 225.0f + 90.0f * (float) i, 377.0f, 76.0f, ampIds[i], false);
     dot (6, 140, 188, 150, "delayTime", true);
     dot (6, 367, 188, 150, "delayFeedback", true);
     dot (6, 594, 188, 150, "delayMix", true);
@@ -911,8 +912,8 @@ void CoroaAmpEditor::resized()
     impl->midiButton.setBounds (top.removeFromLeft (60));
 
     auto chain = chainArea.reduced (60, 0).withTrimmedTop (24);
-    const int gap = 20, w = juce::jmin (108, (chain.getWidth() - 7 * gap) / 8);
-    chain = chain.withSizeKeepingCentre (w * 8 + gap * 7, chain.getHeight());
+    const int gap = 20, w = juce::jmin (108, (chain.getWidth() - 6 * gap) / 7);
+    chain = chain.withSizeKeepingCentre (w * 7 + gap * 6, chain.getHeight());
     for (auto& slot : impl->slots)
     {
         slot = chain.removeFromLeft (w);
@@ -931,8 +932,8 @@ void CoroaAmpEditor::resized()
     impl->labels[9].setBounds (cutArea.removeFromLeft (46));
     impl->knobs[9].setBounds (cutArea.removeFromLeft (44));
 
-    const auto amp = fit (mainArea, 1040.0f, 479.0f);
-    auto panel = onAmp (amp, 180, 81, 540, 101);
+    const auto amp = fit (mainArea, 1040.0f, 484.0f);
+    auto panel = onAmp (amp, 180, 312, 540, 108);
     const int column = panel.getWidth() / 6;
     for (size_t i = 0; i < 6; ++i)
     {
@@ -1001,11 +1002,11 @@ void CoroaAmpEditor::paintOverChildren (juce::Graphics& g)
 void CoroaAmpEditor::layoutChain()
 {
     const auto views = chainViews (processor.getOrder());
-    for (size_t i = 0; i < 8; ++i)
+    for (size_t i = 1; i < 8; ++i)
     {
         auto& tile = impl->tiles[(size_t) views[i]];
         if (! tile.dragging)
-            tile.setBounds (impl->slots[i]);
+            tile.setBounds (impl->slots[i - 1]);
     }
 }
 
@@ -1026,7 +1027,7 @@ void CoroaAmpEditor::dropBlock (int tile, int x)
         for (size_t i = 1; i < 8; ++i)
             if (blockOfView[views[i]] == block)
             {
-                centre += (float) impl->slots[i].getCentreX();
+                centre += (float) impl->slots[i - 1].getCentreX();
                 ++count;
             }
         if ((float) x > centre / (float) count)
@@ -1090,16 +1091,16 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     meter (meters.removeFromTop (9), "OUT", processor.outputLevel.load());
 
     // ligacoes da cadeia: IN -> blocos -> OUT
-    const int y = impl->slots[0].getY() + impl->tiles[0].box().getCentreY();
+    const int y = impl->slots[0].getY() + impl->tiles[1].box().getCentreY();
     g.setColour (goldDim);
-    for (int i = 0; i <= 8; ++i)
+    for (int i = 0; i <= 7; ++i)
     {
         const int from = i == 0 ? impl->slots[0].getX() - 26 : impl->slots[(size_t) i - 1].getRight();
-        const int to = i == 8 ? impl->slots[7].getRight() + 26 : impl->slots[(size_t) i].getX();
+        const int to = i == 7 ? impl->slots[6].getRight() + 26 : impl->slots[(size_t) i].getX();
         g.drawArrow ({ (float) from, (float) y, (float) to, (float) y }, 1.6f, 7.0f, 7.0f);
     }
     g.drawEllipse ((float) impl->slots[0].getX() - 46.0f, (float) y - 10.0f, 20.0f, 20.0f, 1.6f);
-    g.drawEllipse ((float) impl->slots[7].getRight() + 26.0f, (float) y - 10.0f, 20.0f, 20.0f, 1.6f);
+    g.drawEllipse ((float) impl->slots[6].getRight() + 26.0f, (float) y - 10.0f, 20.0f, 20.0f, 1.6f);
 
     const char* titles[][2] = { { "AFINADOR", "Cromatico" }, { "PEDAL", "Coroa Comp" }, { "PEDAL", "Coroa Drive" }, { "AMPLIFICADOR", "Coroa Amp" },
                                 { "CAIXA", "Coroa 2x12" }, { "PEDAL", "Coroa Mod" }, { "PEDAL", "Coroa Delay" }, { "PEDAL", "Coroa Verb" } };
@@ -1113,17 +1114,17 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
     if (view == View::amp)
     {
-        const auto amp = fit (mainArea, 1040.0f, 479.0f);
+        const auto amp = fit (mainArea, 1040.0f, 484.0f);
         g.drawImage (impl->amp, amp);
         if (processor.apvts.getRawParameterValue ("ampOn")->load() < 0.5f) // apaga a luz piloto
         {
-            const auto halo = onAmp (amp, 735.0f, 137.0f, 40.0f, 30.0f).toFloat(); // reflexo no metal
+            const auto halo = onAmp (amp, 735.0f, 378.0f, 40.0f, 30.0f).toFloat(); // reflexo no metal
             const juce::Colour metal (0xffb59965);
             juce::ColourGradient fade (metal.withAlpha (0.9f), halo.getCentreX(), halo.getCentreY(),
                                        metal.withAlpha (0.0f), halo.getRight(), halo.getCentreY(), true);
             g.setGradientFill (fade);
             g.fillEllipse (halo);
-            const auto lens = onAmp (amp, 755.0f - 15.0f, 127.0f - 15.0f, 30.0f, 30.0f).toFloat();
+            const auto lens = onAmp (amp, 755.0f - 15.0f, 368.0f - 15.0f, 30.0f, 30.0f).toFloat();
             g.setGradientFill (juce::ColourGradient (juce::Colour (0xff6a3a24), lens.getX() + lens.getWidth() * 0.35f,
                                                      lens.getY() + lens.getHeight() * 0.3f,
                                                      juce::Colour (0xff1d0e08), lens.getRight(), lens.getBottom(), true));

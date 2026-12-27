@@ -155,6 +155,7 @@ int CoroaAmpProcessor::getCurrentScene() const
 void CoroaAmpProcessor::applyScene (int index)
 {
     ensureScenes();
+    const Switching change (*this);
     const auto scene = apvts.state.getChildWithName ("SCENES").getChild (index);
     apvts.state.setProperty ("scene", index, nullptr);
     for (auto* id : sceneIds)
@@ -383,7 +384,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "delayPing", 1 }, "Ping Pong", false));
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID { "delayType", 1 }, "Delay Type", juce::StringArray { "Digital", "Analogico", "Multi Head" }, 0));
+        juce::ParameterID { "delayType", 1 }, "Delay Type",
+        juce::StringArray { "Digital", "Analogico", "Multi Head", "Reverse" }, 0));
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "delayMod", 1 }, "Delay Mod", false));
     params.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "delayModDepth", 1 },
@@ -495,36 +497,29 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     britChime.prepare (sampleRate, maxBlockSize);
     cab.prepare (monoSpec);
 
-    delayLine.setMaximumDelayInSamples ((int) (sampleRate * 2.5));
-    delayLine.prepare (stereoSpec);
-    delayLine.reset();
-    reverb.prepare (stereoSpec);
-    reverb.reset();
-    cloud.prepare (sampleRate);
+    for (int i = 0; i < numTails; ++i)
+    {
+        delays[(size_t) i].prepare (sampleRate, maxBlockSize);
+        reverbs[(size_t) i].prepare (sampleRate, maxBlockSize);
+    }
+    timeInput.setSize (2, maxBlockSize);
+    seenSerial = switchSerial.load();
+    dip = 1.0f;
     limiter.prepare (stereoSpec);
     limiter.setThreshold (-1.0f);
     limiter.setRelease (80.0f);
 
-    for (auto* v : { &inGain, &outGain, &driveAmount, &delayMixS, &levelGain })
+    for (auto* v : { &inGain, &outGain, &driveAmount, &levelGain })
         v->reset (sampleRate, 0.03);
-    delaySamples.reset (sampleRate, 0.25);
-    delaySamplesR.reset (sampleRate, 0.25);
     ampGainS.reset (sampleRate, 0.03);
     ampGainS.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("ampGain")));
     inGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("inputGain")));
     outGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("outputGain")));
     driveAmount.setCurrentAndTargetValue (param ("drive") / 100.0f);
-    delayMixS.setCurrentAndTargetValue (0.0f);
     levelGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (
         param ("driveOn") > 0.5f ? param ("driveLevel") : 0.0f));
     updateDelayTime();
-    delaySamples.setCurrentAndTargetValue ((float) (currentDelayMs.load() * 0.001 * sampleRate));
-    delaySamplesR.setCurrentAndTargetValue (delaySamples.getCurrentValue());
     gateEnv = 0.0f;
-    delayDamp = {};
-    delayDamp2 = {};
-    delayLow = {};
-    delayPhase = 0.0;
     gateGain = 1.0f;
 }
 
@@ -777,109 +772,93 @@ void CoroaAmpProcessor::processAmp (int num)
 }
 
 // Delay estereo; as repeticoes vao escurecendo.
+// Ao trocar de cena ou preset, passa para o motor seguinte: o anterior para de
+// receber som e termina a cauda com os ajustes que tinha.
+void CoroaAmpProcessor::rotateTails()
+{
+    const auto serial = switchSerial.load();
+    if (switching.load() > 0 || serial == seenSerial)
+        return;
+    seenSerial = serial;
+    activeTail = (activeTail + 1) % numTails;
+    delays[(size_t) activeTail].clear();
+    reverbs[(size_t) activeTail].clear();
+}
+
 void CoroaAmpProcessor::processDelay (int num, bool stereoOut)
 {
     const bool stereoIn = stereo;
     makeStereo (num);
-    delayMixS.setTargetValue (param ("delayOn") > 0.5f ? param ("delayMix") / 100.0f * 0.6f : 0.0f);
-    // Digital: repeticoes limpas. Analogico: escuras, mornas e um pouco instaveis
-    // (como o BBD). Multi head: limpo, com uma figura de tempo em cada lado.
-    // A modulacao balanca o tempo e vale para os tres.
-    const int type = juce::roundToInt (param ("delayType"));
-    const bool analog = type == 1, multi = type == 2;
-    const bool mod = param ("delayMod") > 0.5f;
-    constexpr double figures[] = { 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0, 1.5, 2.0 };
-    auto samplesFor = [this, multi, &figures] (const char* side)
+    auto& active = delays[(size_t) activeTail];
+    if (switching.load() == 0) // no meio de uma troca os ajustes ainda estao mudando
     {
-        double ms = currentDelayMs.load();
-        if (multi)
-            ms = juce::jmin (2400.0, ms * figures[juce::jlimit (0, 6, juce::roundToInt (param (side)))]);
-        return (float) (ms * 0.001 * currentSampleRate);
-    };
-    delaySamples.setTargetValue (samplesFor ("delayDivL"));
-    delaySamplesR.setTargetValue (samplesFor ("delayDivR"));
-    const double top = analog ? 500.0 * std::pow (7.0, param ("delayTone") / 100.0)    // 500 Hz a 3,5 kHz
-                              : 800.0 * std::pow (10.0, param ("delayTone") / 100.0); // 800 Hz a 8 kHz
-    auto coefficient = [this] (double hz)
-    {
-        return (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * hz / currentSampleRate));
-    };
-    const float damp = coefficient (top), lowCut = coefficient (140.0);
-    const float feedback = param ("delayFeedback") / 100.0f;
-    const bool ping = param ("delayPing") > 0.5f && stereoOut;
-    const double wobbleHz = mod ? 0.7 : 1.1;
-    const float wobble = (float) ((mod ? 0.0064 * param ("delayModDepth") / 100.0
-                                       : analog ? 0.00035 : 0.0) * currentSampleRate);
-    auto* left = work.getWritePointer (0);
-    auto* right = work.getWritePointer (1);
-    for (int i = 0; i < num; ++i)
-    {
-        const float inL = left[i], inR = right[i];
-        const float time = delaySamples.getNextValue(), timeR = delaySamplesR.getNextValue();
-        delayPhase += wobbleHz / currentSampleRate;
-        delayPhase -= std::floor (delayPhase);
-        const double angle = juce::MathConstants<double>::twoPi * delayPhase;
-        float wetL = delayLine.popSample (0, time + wobble * (float) std::sin (angle));
-        float wetR = delayLine.popSample (1, timeR + wobble * (float) std::cos (angle));
-        float loopL = wetL, loopR = wetR;
-        auto filter = [&] (float x, size_t c)
+        constexpr double figures[] = { 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0, 1.5, 2.0 };
+        const int type = juce::roundToInt (param ("delayType"));
+        auto samplesFor = [this, type, &figures] (const char* side)
         {
-            delayDamp[c] += damp * (x - delayDamp[c]);
-            if (! analog)
-                return delayDamp[c];
-            delayDamp2[c] += damp * (delayDamp[c] - delayDamp2[c]);
-            delayLow[c] += lowCut * (delayDamp2[c] - delayLow[c]);
-            return std::tanh (1.4f * (delayDamp2[c] - delayLow[c])) / 1.4f;
+            double ms = currentDelayMs.load();
+            if (type == DelayEngine::multiHead)
+                ms = juce::jmin (2400.0, ms * figures[juce::jlimit (0, 6, juce::roundToInt (param (side)))]);
+            return (float) (ms * 0.001 * currentSampleRate);
         };
-        loopL = filter (wetL, 0);
-        loopR = filter (wetR, 1);
-        if (analog) // no analogico ate a primeira repeticao ja sai escura
-        {
-            wetL = loopL;
-            wetR = loopR;
-        }
-        if (multi) // cada lado repete no seu tempo; PING cruza as repeticoes
-        {
-            delayLine.pushSample (0, inL + (ping ? loopR : loopL) * feedback);
-            delayLine.pushSample (1, inR + (ping ? loopL : loopR) * feedback);
-        }
-        else // ping pong: entra na esquerda e as repeticoes cruzam de lado
-        {
-            delayLine.pushSample (0, (ping && stereoIn ? 0.5f * (inL + inR) : inL) + (ping ? loopR : loopL) * feedback);
-            delayLine.pushSample (1, ping ? loopL : inR + loopR * feedback);
-        }
-        const float level = delayMixS.getNextValue();
-        left[i]  = inL + wetL * level;
-        right[i] = inR + wetR * level;
+        auto& d = active.settings;
+        d.type = type;
+        d.mod = param ("delayMod") > 0.5f;
+        d.depth = param ("delayModDepth") / 100.0f;
+        d.ping = param ("delayPing") > 0.5f && stereoOut;
+        d.tone = param ("delayTone") / 100.0f;
+        d.feedback = param ("delayFeedback") / 100.0f;
+        d.level = param ("delayOn") > 0.5f ? param ("delayMix") / 100.0f * 0.8f : 0.0f;
+        d.timeL = samplesFor ("delayDivL");
+        d.timeR = samplesFor ("delayDivR");
     }
+    timeInput.setSize (2, maxBlockSize, false, false, true);
+    for (int c = 0; c < 2; ++c)
+        timeInput.copyFrom (c, 0, work, c, 0, num);
+    for (int i = 0; i < numTails; ++i)
+        delays[(size_t) i].process (timeInput.getReadPointer (0), timeInput.getReadPointer (1),
+                                    work.getWritePointer (0), work.getWritePointer (1), num, i == activeTail, stereoIn);
 }
 
-// Reverb estereo: sala (juce) ou cloud.
 void CoroaAmpProcessor::processReverb (int num)
 {
     makeStereo (num);
-    const float mix = param ("reverbOn") > 0.5f ? param ("reverbMix") / 100.0f : 0.0f;
-    juce::dsp::Reverb::Parameters rv;
-    rv.roomSize = 0.45f + param ("reverbSize") / 100.0f * 0.5f;
-    rv.damping  = 1.0f - param ("reverbTone") / 100.0f;
-    rv.width    = 1.0f;
-    const bool useCloud = param ("reverbType") > 0.5f;
-    rv.wetLevel = useCloud ? 0.0f : mix * 0.35f;
-    rv.dryLevel = 0.5f; // juce::Reverb multiplica o dry por 2
-    reverb.setParameters (rv);
-
-    auto wet = juce::dsp::AudioBlock<float> (work).getSubBlock (0, (size_t) num);
-    juce::dsp::ProcessContextReplacing<float> ctx (wet);
-    reverb.process (ctx);
-    cloud.process (work.getWritePointer (0), work.getWritePointer (1), num,
-                   useCloud && param ("reverbOn") > 0.5f, param ("reverbMix") / 100.0f,
-                   param ("reverbSize") / 100.0f, param ("reverbTone") / 100.0f, param ("reverbShimmer") / 100.0f);
+    if (switching.load() == 0)
+    {
+        auto& r = reverbs[(size_t) activeTail].settings;
+        r.on = param ("reverbOn") > 0.5f;
+        r.useCloud = param ("reverbType") > 0.5f;
+        r.mix = param ("reverbMix") / 100.0f;
+        r.size = param ("reverbSize") / 100.0f;
+        r.tone = param ("reverbTone") / 100.0f;
+        r.shimmer = param ("reverbShimmer") / 100.0f;
+    }
+    for (int c = 0; c < 2; ++c)
+        timeInput.copyFrom (c, 0, work, c, 0, num);
+    for (int i = 0; i < numTails; ++i)
+        reverbs[(size_t) i].process (timeInput.getReadPointer (0), timeInput.getReadPointer (1),
+                                     work.getWritePointer (0), work.getWritePointer (1), num, i == activeTail);
 }
 
-// Gate -> blocos na ordem escolhida pelo usuario -> saida e limiter.
+// Abaixa o som antes do delay/reverb enquanto a captura ou o IR sao trocados,
+// para nao estalar; as caudas continuam.
+void CoroaAmpProcessor::applyDip (int num)
+{
+    const float target = loadingFiles.load() ? 0.0f : 1.0f;
+    const float down = (float) (1.0 - std::exp (-1.0 / (0.004 * currentSampleRate)));
+    const float up   = (float) (1.0 - std::exp (-1.0 / (0.030 * currentSampleRate)));
+    for (int i = 0; i < num; ++i)
+    {
+        dip += (target - dip) * (target < dip ? down : up);
+        for (int c = 0; c < (stereo ? 2 : 1); ++c)
+            work.getWritePointer (c)[i] *= dip;
+    }
+}
+
 void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, int num)
 {
     stereo = false;
+    rotateTails();
     auto* x = work.getWritePointer (0);
     juce::FloatVectorOperations::copy (x, buffer.getReadPointer (activeInput, start), num);
 
@@ -908,6 +887,7 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
     {
         if (! swelled && (block == delayBlock || block == reverbBlock))
         {
+            applyDip (num);
             for (int ch = 0; ch < (stereo ? 2 : 1); ++ch)
                 juce::FloatVectorOperations::multiply (work.getWritePointer (ch), swellGain.getReadPointer (0), num);
             swelled = true;
@@ -946,6 +926,9 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
             default: break;
         }
     }
+
+    if (! swelled)
+        applyDip (num);
 
     // ---------- saida e limiter ----------
     makeStereo (num);
@@ -1038,22 +1021,33 @@ void CoroaAmpProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))
         {
+            const Switching change (*this);
+            const auto oldCapture = getCaptureFile();
+            const auto oldChoice = getCabChoice();
+            const bool hadIR = userIR.load();
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
 
-            // Reabre os arquivos do projeto. Se sumiram, o caminho fica salvo e a
-            // interface avisa; o som usa o amp/caixa embutidos.
+            // Reabre os arquivos do projeto so se mudaram (recarregar estala).
+            // Se sumiram, o caminho fica salvo e o som usa o amp/caixa embutidos.
             const auto capture = getCaptureFile();
             const auto ir = getCabIRFile();
-            if (capture == juce::File() || nam.load (capture).failed())
-                loadDefaultCapture();
             const auto choice = getCabChoice();
-            if (choice.startsWith ("embutido:"))
+            const bool newCapture = capture != oldCapture || ! nam.isLoaded();
+            const bool newIR = choice != oldChoice || (choice.isNotEmpty() && ! hadIR);
+            loadingFiles = (newCapture && capture != oldCapture) || (newIR && choice.isNotEmpty());
+            if (newCapture && (capture == juce::File() || nam.load (capture).failed()))
+                loadDefaultCapture();
+            if (newIR)
             {
-                if (useEmbeddedIR (choice.fromFirstOccurrenceOf (":", false, false)).failed())
+                if (choice.startsWith ("embutido:"))
+                {
+                    if (useEmbeddedIR (choice.fromFirstOccurrenceOf (":", false, false)).failed())
+                        userIR = false;
+                }
+                else if (ir == juce::File() || loadCabIR (ir).failed())
                     userIR = false;
             }
-            else if (ir == juce::File() || loadCabIR (ir).failed())
-                userIR = false;
+            loadingFiles = false;
             upgradeModState (*xml);
             ensureScenes();
             loadOrder();
