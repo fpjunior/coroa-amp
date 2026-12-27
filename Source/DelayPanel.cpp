@@ -88,6 +88,7 @@ void DelayPanel::paint (juce::Graphics& g)
         auto placed = juce::AffineTransform::scale (k).translated (area.getX(), area.getY());
         if (on)
             placed = juce::AffineTransform::verticalFlip ((float) lever.getHeight()).followedBy (placed);
+        g.setOpacity (1.0f); // senao herda a transparencia do ultimo texto
         g.drawImageTransformed (lever, placed);
         text (name, onPedal (245, y + 48, 110, 26), 23, cream);
     };

@@ -93,8 +93,11 @@ public:
     void midiForgetAll();
     juce::String midiDescription (const juce::String& target) const; // vazio = sem MIDI
     bool midiUsesCC (const juce::String& target) const;
-    bool midiFollows (const juce::String& target) const;
-    void setMidiFollows (const juce::String& target, bool follow);
+    // Como o botao responde: so no valor alto, em qualquer mensagem, ou seguindo o valor
+    enum MidiMode { midiPress, midiAny, midiFollow };
+    int midiMode (const juce::String& target) const;
+    void setMidiMode (const juce::String& target, int mode);
+    juce::String midiLearned;      // alvo que acabou de ser aprendido
     juce::String midiStatus;       // ultima mensagem recebida
     uint32_t midiStatusTime = 0;
 
@@ -116,7 +119,7 @@ private:
     void upgradeModState (const juce::XmlElement&);
 
     struct MidiEvent { int kind = 0, channel = 1, number = 0, value = 0; }; // kind: CC, PC, nota
-    struct Mapping { int kind = 0, channel = 1, number = 0; bool follow = false; };
+    struct Mapping { int kind = 0, channel = 1, number = 0, mode = 0; bool unsure = false; uint32_t learnedAt = 0; };
     void readMidi (const juce::MidiBuffer&);
     void handleAsyncUpdate() override;
     void handleMidi (const MidiEvent&);

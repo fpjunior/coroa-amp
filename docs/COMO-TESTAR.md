@@ -109,9 +109,9 @@ Solo, fone com fio e apps pesados fechados.
 3. Clique com o **botão direito** no footswitch, knob, bloco da cadeia, cena, TAP ou MUTE → **MIDI Learn**.
 4. Pise no botão do controlador. Pronto.
 
-- Funciona com Program Change, CC e nota. Cada pisada alterna liga/desliga.
-- Se o botão estiver configurado com trava (manda 127 e depois 0, um por pisada), marque no menu
-  **Botão com trava**.
+- Funciona com Program Change, CC e nota. Cada pisada alterna liga/desliga, inclusive com botões que
+  mandam só 0, ou que alternam 127 e 0.
+- Se não responder como esperado, botão direito → **Como o botão responde**.
 - Knobs aceitam pedal de expressão (CC).
 - O mapeamento fica salvo no computador e vale para todos os presets.
 - No Logic, o AU agora aparece como efeito controlado por MIDI (*MIDI-controlled Effects*).

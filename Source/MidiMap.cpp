@@ -61,23 +61,39 @@ void CoroaAmpProcessor::handleMidi (const MidiEvent& e)
 
     if (learnTarget.isNotEmpty())
     {
-        // botoes: ignora o "soltar" (CC com valor baixo). Knobs: so CC serve.
-        if (continuous ? e.kind != 0 : (e.kind == 0 && e.value < 64))
+        // Botoes aceitam qualquer valor: ha controladores que mandam so 0, ou
+        // alternam 127 e 0 a cada pisada. Knobs precisam de CC.
+        if (continuous && e.kind != 0)
             return;
         for (auto it = midiMap.begin(); it != midiMap.end();) // uma mensagem, um controle
             if (it->second.kind == e.kind && it->second.channel == e.channel && it->second.number == e.number)
                 it = midiMap.erase (it);
             else
                 ++it;
-        midiMap[learnTarget] = { e.kind, e.channel, e.number, false };
+        const bool buttonCC = ! continuous && e.kind == 0;
+        // aprendeu com 0: cada mensagem e uma pisada. Com 127: falta ver se solta.
+        midiMap[learnTarget] = { e.kind, e.channel, e.number, buttonCC && e.value < 64 ? midiAny : midiPress,
+                                 buttonCC && e.value >= 64, midiStatusTime };
+        midiLearned = learnTarget;
         learnTarget.clear();
         saveMidiMap();
         return;
     }
 
-    for (const auto& [target, m] : midiMap)
+    midiLearned.clear();
+    for (auto& [target, m] : midiMap)
         if (m.kind == e.kind && m.channel == e.channel && m.number == e.number)
         {
+            if (m.unsure)
+            {   // Um 0 logo depois do 127 e o "soltar". Se so chega bem depois,
+                // o botao alterna 127/0 a cada pisada.
+                m.unsure = false;
+                if (e.value < 64 && midiStatusTime - m.learnedAt > 1500)
+                {
+                    m.mode = midiAny;
+                    saveMidiMap();
+                }
+            }
             runMidiAction (target, m, e);
             break;
         }
@@ -85,7 +101,7 @@ void CoroaAmpProcessor::handleMidi (const MidiEvent& e)
 
 void CoroaAmpProcessor::runMidiAction (const juce::String& target, const Mapping& mapping, const MidiEvent& e)
 {
-    const bool press = e.kind != 0 || e.value >= 64;
+    const bool press = e.kind != 0 || mapping.mode == midiAny || e.value >= 64;
     if (target.startsWith ("scene:")) { if (press) applyScene (target.getTrailingIntValue()); return; }
     if (target == "tap")              { if (press) tap(); return; }
     if (target == "tuner")            { if (press) tuning = ! tuning.load(); return; }
@@ -102,7 +118,7 @@ void CoroaAmpProcessor::runMidiAction (const juce::String& target, const Mapping
     };
     if (dynamic_cast<juce::AudioParameterBool*> (param) != nullptr)
     {
-        if (mapping.follow && e.kind == 0) set (e.value >= 64 ? 1.0f : 0.0f);
+        if (mapping.mode == midiFollow && e.kind == 0) set (e.value >= 64 ? 1.0f : 0.0f);
         else if (press)                    set (param->getValue() > 0.5f ? 0.0f : 1.0f);
     }
     else if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (param))
@@ -118,6 +134,7 @@ void CoroaAmpProcessor::midiLearn (const juce::String& target)
 {
     learnTarget = target;
     midiStatus.clear();
+    midiLearned.clear();
 }
 
 void CoroaAmpProcessor::midiForget (const juce::String& target)
@@ -148,17 +165,18 @@ bool CoroaAmpProcessor::midiUsesCC (const juce::String& target) const
     return it != midiMap.end() && it->second.kind == 0;
 }
 
-bool CoroaAmpProcessor::midiFollows (const juce::String& target) const
+int CoroaAmpProcessor::midiMode (const juce::String& target) const
 {
     const auto it = midiMap.find (target);
-    return it != midiMap.end() && it->second.follow;
+    return it == midiMap.end() ? midiPress : it->second.mode;
 }
 
-void CoroaAmpProcessor::setMidiFollows (const juce::String& target, bool follow)
+void CoroaAmpProcessor::setMidiMode (const juce::String& target, int mode)
 {
     if (const auto it = midiMap.find (target); it != midiMap.end())
     {
-        it->second.follow = follow;
+        it->second.mode = mode;
+        it->second.unsure = false;
         saveMidiMap();
     }
 }
@@ -174,7 +192,7 @@ void CoroaAmpProcessor::saveMidiMap() const
         e->setAttribute ("kind", m.kind);
         e->setAttribute ("channel", m.channel);
         e->setAttribute ("number", m.number);
-        e->setAttribute ("follow", m.follow);
+        e->setAttribute ("mode", m.mode);
     }
     const auto file = midiFile();
     file.getParentDirectory().createDirectory();
@@ -187,5 +205,6 @@ void CoroaAmpProcessor::loadMidiMap()
     if (auto root = juce::XmlDocument::parse (midiFile()))
         for (auto* e : root->getChildIterator())
             midiMap[e->getStringAttribute ("target")] = { juce::jlimit (0, 2, e->getIntAttribute ("kind")),
-                e->getIntAttribute ("channel"), e->getIntAttribute ("number"), e->getBoolAttribute ("follow") };
+                e->getIntAttribute ("channel"), e->getIntAttribute ("number"),
+                juce::jlimit (0, 2, e->getIntAttribute ("mode", e->getBoolAttribute ("follow") ? midiFollow : midiPress)) };
 }

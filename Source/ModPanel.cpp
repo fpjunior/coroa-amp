@@ -83,7 +83,7 @@ void ModPanel::paint (juce::Graphics& g)
         attach();
     const int type = attached;
     const bool active = isOn ("modOn");
-    const bool usesRate = type != 1, usesMix = type != 3; // detune sem RATE, tremolo sem MIX
+    const bool usesRate = type != 1; // detune nao tem RATE
     const bool sync = isOn (id ("Sync"));
     rate.setVisible (! sync);
     division.setVisible (sync);
@@ -92,8 +92,6 @@ void ModPanel::paint (juce::Graphics& g)
         knob->setEnabled (usesRate);
         knob->setAlpha (usesRate ? 1.0f : 0.35f);
     }
-    mix.setEnabled (usesMix);
-    mix.setAlpha (usesMix ? 1.0f : 0.35f);
 
     const float s = pedalBounds().getWidth() / 600.0f;
     g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
@@ -109,7 +107,7 @@ void ModPanel::paint (juce::Graphics& g)
     text (sync && usesRate ? rateName + " " + processor.apvts.getParameter (id ("Div"))->getCurrentValueAsText() : rateName,
           onPedal (62, 226, 200, 32), 28, cream.withAlpha (usesRate ? 1.0f : 0.4f));
     text ("DEPTH", onPedal (338, 226, 200, 32), 28, cream);
-    text ("MIX", onPedal (200, 350, 200, 32), 28, cream.withAlpha (usesMix ? 1.0f : 0.4f));
+    text ("MIX", onPedal (200, 350, 200, 32), 28, cream);
 
     const char* names[] = { "CHORUS", "DETUNE", "ROTARY", "TREMOLO" };
     for (int i = 0; i < 4; ++i)
@@ -139,6 +137,7 @@ void ModPanel::paint (juce::Graphics& g)
                       .translated (area.getX(), area.getY());
     if (sync)
         placed = juce::AffineTransform::verticalFlip ((float) lever.getHeight()).followedBy (placed);
+    g.setOpacity (1.0f); // senao herda a transparencia do ultimo texto
     g.drawImageTransformed (lever, placed);
     text ("SYNC", onPedal (245, 140, 110, 26), 23, cream.withAlpha (usesRate ? 1.0f : 0.4f));
 

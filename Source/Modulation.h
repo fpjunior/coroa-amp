@@ -118,7 +118,8 @@ public:
                 const float dip = 0.5f - 0.5f * (float) std::cos (twoPi * phase);
                 // mantem o volume medio igual ao do pedal desligado
                 const float makeup = 1.05f / std::sqrt (1.0f - depth + 0.375f * depth * depth);
-                const float gain = (1.0f - depth * dip) * makeup;
+                // MIX dosa o tremolo sobre o som direto
+                const float gain = 1.0f + mix * ((1.0f - depth * dip) * makeup - 1.0f);
                 outL *= gain;
                 outR *= gain;
             }

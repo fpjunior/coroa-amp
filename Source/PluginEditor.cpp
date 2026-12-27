@@ -689,9 +689,17 @@ void CoroaAmpEditor::midiMenu (const juce::MouseEvent& e)
     if (mapped.isNotEmpty())
     {
         menu.addItem (3, "Remover MIDI (" + mapped + ")");
-        if (dynamic_cast<juce::AudioParameterBool*> (processor.apvts.getParameter (target)) != nullptr
-            && processor.midiUsesCC (target))
-            menu.addItem (4, "Botao com trava (127 liga, 0 desliga)", true, processor.midiFollows (target));
+        auto* param = processor.apvts.getParameter (target);
+        if (processor.midiUsesCC (target) && dynamic_cast<juce::AudioParameterFloat*> (param) == nullptr)
+        {
+            const int mode = processor.midiMode (target);
+            juce::PopupMenu how;
+            how.addItem (10, "So quando manda valor alto (solta mandando 0)", true, mode == CoroaAmpProcessor::midiPress);
+            how.addItem (11, "Toda mensagem alterna", true, mode == CoroaAmpProcessor::midiAny);
+            if (dynamic_cast<juce::AudioParameterBool*> (param) != nullptr)
+                how.addItem (12, "Segue o valor (127 liga, 0 desliga)", true, mode == CoroaAmpProcessor::midiFollow);
+            menu.addSubMenu ("Como o botao responde", how);
+        }
     }
     menu.addSeparator();
     menu.addItem (5, "Limpar todo o MIDI");
@@ -704,7 +712,7 @@ void CoroaAmpEditor::midiMenu (const juce::MouseEvent& e)
             if (choice == 1) p.midiLearn ({});
             if (choice == 2) p.midiLearn (target);
             if (choice == 3) p.midiForget (target);
-            if (choice == 4) p.setMidiFollows (target, ! p.midiFollows (target));
+            if (choice >= 10) p.setMidiMode (target, choice - 10);
             if (choice == 5) p.midiForgetAll();
             safe->refresh();
         });
@@ -912,10 +920,10 @@ void CoroaAmpEditor::paintOverChildren (juce::Graphics& g)
     juce::String message;
     if (target.isNotEmpty())
         message = "MIDI LEARN: pise no botao para \"" + midiName (target) + "\""
-                + (processor.midiStatus.isEmpty() ? juce::String ("  (botao direito cancela)")
-                                                  : "  -  recebido: " + processor.midiStatus);
+                + "  (botao direito cancela)";
     else if (processor.midiStatus.isNotEmpty() && juce::Time::getMillisecondCounter() - processor.midiStatusTime < 2500)
-        message = "MIDI recebido: " + processor.midiStatus;
+        message = processor.midiLearned.isEmpty() ? "MIDI recebido: " + processor.midiStatus
+                : "PRONTO: \"" + midiName (processor.midiLearned) + "\" ligado ao " + processor.midiStatus;
     if (message.isEmpty())
         return;
     const auto bar = chainArea.withHeight (24).reduced (16, 2);

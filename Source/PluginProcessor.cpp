@@ -25,7 +25,7 @@ const char* const modPrefixes[] = { "chorus", "detune", "rotary", "tremolo" };
 const char* const modNames[] = { "Chorus", "Detune", "Rotary", "Tremolo" };
 // ponto de partida de cada efeito: rate, depth, mix, figura
 constexpr float modStart[4][4] = { { 35.0f, 50.0f, 70.0f, 2.0f }, { 35.0f, 35.0f, 70.0f, 2.0f },
-                                   { 30.0f, 60.0f, 100.0f, 2.0f }, { 55.0f, 60.0f, 70.0f, 3.0f } };
+                                   { 30.0f, 60.0f, 100.0f, 2.0f }, { 55.0f, 60.0f, 100.0f, 3.0f } };
 
 const char* const blockNames[] = { "comp", "drive", "amp", "mod", "delay", "reverb" };
 

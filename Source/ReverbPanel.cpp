@@ -84,6 +84,7 @@ void ReverbPanel::paint (juce::Graphics& g)
                           .translated (area.getX(), area.getY());
         if (up)
             placed = juce::AffineTransform::verticalFlip ((float) lever.getHeight()).followedBy (placed);
+        g.setOpacity (1.0f); // senao herda a transparencia do ultimo texto
         g.drawImageTransformed (lever, placed);
     };
     drawLever (212, cloud);
