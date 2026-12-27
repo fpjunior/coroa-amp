@@ -121,8 +121,11 @@ Solo, fone com fio e apps pesados fechados.
 **IRs:** a lista do gabinete mostra os embutidos, os arquivos em `assets/local` e os da pasta aberta por
 **Abrir a pasta de IRs**.
 
-## Tipos de delay
+## Delay
 
-No pedal de delay, escolha **Digital** (repetições limpas, o som de antes), **Analógico** (escuras,
-mornas, saturando de leve) ou **Modulado** (o tempo balança e as repetições abrem como um chorus).
-Cada cena guarda o tipo, e o botão do controlador também pode trocar (botão direito → MIDI Learn).
+- **Digital:** repetições limpas. **Analógico:** escuras, mornas, saturando de leve.
+- **Multi Head:** cada lado repete numa figura (**L** e **R**, de 1/16 a 1/2). A batida é o knob
+  **BEAT** (ou o TAP); com **SYNC** ligado, vale o BPM (TAP ou DAW). Use fone ou saída estéreo para
+  ouvir a diferença entre os lados. **PING** cruza as repetições de um lado para o outro.
+- **MOD:** chave que balança o tempo, em qualquer um dos três, com o knob **DEPTH**.
+- Cada cena guarda esses ajustes, e todos aceitam MIDI Learn.

@@ -170,7 +170,7 @@ private:
     bool stereo = false;
     juce::dsp::Limiter<float> limiter;
 
-    juce::SmoothedValue<float> inGain, outGain, driveAmount, delayMixS, delaySamples, levelGain, ampGainS;
+    juce::SmoothedValue<float> inGain, outGain, driveAmount, delayMixS, delaySamples, delaySamplesR, levelGain, ampGainS;
     float gateEnv = 0.0f, gateGain = 1.0f;
     std::array<float, 2> delayDamp {}, delayDamp2 {}, delayLow {};
     double delayPhase = 0.0;

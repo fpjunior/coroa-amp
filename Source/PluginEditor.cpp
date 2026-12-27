@@ -431,10 +431,10 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     const char* ampIds[] = { "ampGain", "bass", "mid", "treble", "presence", "outputGain" };
     for (int i = 0; i < 6; ++i)
         dot (3, 225.0f + 90.0f * (float) i, 140.0f, 76.0f, ampIds[i], false);
-    dot (6, 162, 142, 150, "delayTime", true);
-    dot (6, 438, 142, 150, "delayFeedback", true);
-    dot (6, 162, 372, 150, "delayMix", true);
-    dot (6, 438, 372, 150, "delayTone", true);
+    dot (6, 140, 188, 150, "delayTime", true);
+    dot (6, 367, 188, 150, "delayFeedback", true);
+    dot (6, 594, 188, 150, "delayMix", true);
+    dot (6, 820, 188, 150, "delayTone", true);
     dot (5, 162, 142, 150, "chorusRate", true);
     dot (5, 438, 142, 150, "chorusDepth", true);
     dot (5, 300, 270, 150, "chorusMix", true);

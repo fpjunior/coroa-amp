@@ -10,6 +10,7 @@ namespace
 // Parametros que cada cena guarda (o tempo do delay e global).
 const char* const sceneIds[] = { "inputGain", "drive", "driveTone", "driveLevel", "ampGain", "bass", "mid",
     "treble", "presence", "delayMix", "delayFeedback", "delayTone", "delaySync", "delayDiv", "delayPing", "delayType",
+    "delayMod", "delayModDepth", "delayDivL", "delayDivR",
     "reverbMix", "reverbSize", "reverbTone", "outputGain", "driveOn", "delayOn", "reverbOn", "cabOn", "ampOn", "cabMix",
     "reverbType", "reverbShimmer", "ampModel", "cut",
     "reverbSwell", "swellTime",
@@ -108,6 +109,11 @@ void CoroaAmpProcessor::ensureScenes()
                     if (scene.hasProperty (juce::String ("mod") + control))
                         scene.setProperty (juce::String (modPrefixes[type]) + control,
                                            scene.getProperty (juce::String ("mod") + control), nullptr);
+            }
+            if (! scene.hasProperty ("delayMod") && juce::roundToInt ((float) scene.getProperty ("delayType")) == 2)
+            {
+                scene.setProperty ("delayType", 0.0f, nullptr);
+                scene.setProperty ("delayMod", 1.0f, nullptr);
             }
             for (auto* id : sceneIds) // controles criados depois: entram no valor padrao
                 if (! scene.hasProperty (id))
@@ -377,7 +383,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "delayPing", 1 }, "Ping Pong", false));
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID { "delayType", 1 }, "Delay Type", juce::StringArray { "Digital", "Analogico", "Modulado" }, 0));
+        juce::ParameterID { "delayType", 1 }, "Delay Type", juce::StringArray { "Digital", "Analogico", "Multi Head" }, 0));
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "delayMod", 1 }, "Delay Mod", false));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "delayModDepth", 1 },
+        "Delay Mod Depth", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f));
+    // multi head: uma figura para cada lado
+    const juce::StringArray figures { "1/16", "1/8T", "1/8", "1/8.", "1/4", "1/4.", "1/2" };
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "delayDivL", 1 }, "Delay Left", figures, 3));
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "delayDivR", 1 }, "Delay Right", figures, 4));
     auto knob = [&params] (const char* id, const char* name, float low, float high, float initial)
     {
         params.push_back (std::make_unique<juce::AudioParameterFloat> (
@@ -492,6 +508,7 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     for (auto* v : { &inGain, &outGain, &driveAmount, &delayMixS, &levelGain })
         v->reset (sampleRate, 0.03);
     delaySamples.reset (sampleRate, 0.25);
+    delaySamplesR.reset (sampleRate, 0.25);
     ampGainS.reset (sampleRate, 0.03);
     ampGainS.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("ampGain")));
     inGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("inputGain")));
@@ -502,6 +519,7 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         param ("driveOn") > 0.5f ? param ("driveLevel") : 0.0f));
     updateDelayTime();
     delaySamples.setCurrentAndTargetValue ((float) (currentDelayMs.load() * 0.001 * sampleRate));
+    delaySamplesR.setCurrentAndTargetValue (delaySamples.getCurrentValue());
     gateEnv = 0.0f;
     delayDamp = {};
     delayDamp2 = {};
@@ -522,7 +540,10 @@ void CoroaAmpProcessor::updateDelayTime()
             if (auto host = position->getBpm())
                 bpm = juce::jlimit (30.0, 300.0, *host);
     currentBpm = bpm;
-    if (param ("delaySync") > 0.5f)
+    const bool multiHead = juce::roundToInt (param ("delayType")) == 2;
+    if (multiHead) // aqui o tempo e a batida; cada lado aplica a sua figura
+        ms = param ("delaySync") > 0.5f ? 60000.0 / bpm : tapMs;
+    else if (param ("delaySync") > 0.5f)
     {
         constexpr double beats[] = { 0.5, 0.75, 1.0, 1.5, 2.0 };
         ms = juce::jmin (2400.0, 60000.0 / bpm * beats[juce::jlimit (0, 4, (int) param ("delayDiv"))]);
@@ -761,11 +782,22 @@ void CoroaAmpProcessor::processDelay (int num, bool stereoOut)
     const bool stereoIn = stereo;
     makeStereo (num);
     delayMixS.setTargetValue (param ("delayOn") > 0.5f ? param ("delayMix") / 100.0f * 0.6f : 0.0f);
-    delaySamples.setTargetValue ((float) (currentDelayMs.load() * 0.001 * currentSampleRate));
     // Digital: repeticoes limpas. Analogico: escuras, mornas e um pouco instaveis
-    // (como o BBD). Modulado: o tempo balanca e as repeticoes abrem como um chorus.
+    // (como o BBD). Multi head: limpo, com uma figura de tempo em cada lado.
+    // A modulacao balanca o tempo e vale para os tres.
     const int type = juce::roundToInt (param ("delayType"));
-    const bool analog = type == 1;
+    const bool analog = type == 1, multi = type == 2;
+    const bool mod = param ("delayMod") > 0.5f;
+    constexpr double figures[] = { 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0, 1.5, 2.0 };
+    auto samplesFor = [this, multi, &figures] (const char* side)
+    {
+        double ms = currentDelayMs.load();
+        if (multi)
+            ms = juce::jmin (2400.0, ms * figures[juce::jlimit (0, 6, juce::roundToInt (param (side)))]);
+        return (float) (ms * 0.001 * currentSampleRate);
+    };
+    delaySamples.setTargetValue (samplesFor ("delayDivL"));
+    delaySamplesR.setTargetValue (samplesFor ("delayDivR"));
     const double top = analog ? 500.0 * std::pow (7.0, param ("delayTone") / 100.0)    // 500 Hz a 3,5 kHz
                               : 800.0 * std::pow (10.0, param ("delayTone") / 100.0); // 800 Hz a 8 kHz
     auto coefficient = [this] (double hz)
@@ -775,19 +807,20 @@ void CoroaAmpProcessor::processDelay (int num, bool stereoOut)
     const float damp = coefficient (top), lowCut = coefficient (140.0);
     const float feedback = param ("delayFeedback") / 100.0f;
     const bool ping = param ("delayPing") > 0.5f && stereoOut;
-    const double wobbleHz = type == 2 ? 0.7 : 1.1;
-    const float wobble = (float) ((type == 2 ? 0.0032 : analog ? 0.00035 : 0.0) * currentSampleRate);
+    const double wobbleHz = mod ? 0.7 : 1.1;
+    const float wobble = (float) ((mod ? 0.0064 * param ("delayModDepth") / 100.0
+                                       : analog ? 0.00035 : 0.0) * currentSampleRate);
     auto* left = work.getWritePointer (0);
     auto* right = work.getWritePointer (1);
     for (int i = 0; i < num; ++i)
     {
         const float inL = left[i], inR = right[i];
-        const float time = delaySamples.getNextValue();
+        const float time = delaySamples.getNextValue(), timeR = delaySamplesR.getNextValue();
         delayPhase += wobbleHz / currentSampleRate;
         delayPhase -= std::floor (delayPhase);
         const double angle = juce::MathConstants<double>::twoPi * delayPhase;
         float wetL = delayLine.popSample (0, time + wobble * (float) std::sin (angle));
-        float wetR = delayLine.popSample (1, time + wobble * (float) std::cos (angle));
+        float wetR = delayLine.popSample (1, timeR + wobble * (float) std::cos (angle));
         float loopL = wetL, loopR = wetR;
         auto filter = [&] (float x, size_t c)
         {
@@ -805,9 +838,16 @@ void CoroaAmpProcessor::processDelay (int num, bool stereoOut)
             wetL = loopL;
             wetR = loopR;
         }
-        // ping pong: entra na esquerda e as repeticoes cruzam de lado
-        delayLine.pushSample (0, (ping && stereoIn ? 0.5f * (inL + inR) : inL) + (ping ? loopR : loopL) * feedback);
-        delayLine.pushSample (1, ping ? loopL : inR + loopR * feedback);
+        if (multi) // cada lado repete no seu tempo; PING cruza as repeticoes
+        {
+            delayLine.pushSample (0, inL + (ping ? loopR : loopL) * feedback);
+            delayLine.pushSample (1, inR + (ping ? loopL : loopR) * feedback);
+        }
+        else // ping pong: entra na esquerda e as repeticoes cruzam de lado
+        {
+            delayLine.pushSample (0, (ping && stereoIn ? 0.5f * (inL + inR) : inL) + (ping ? loopR : loopL) * feedback);
+            delayLine.pushSample (1, ping ? loopL : inR + loopR * feedback);
+        }
         const float level = delayMixS.getNextValue();
         left[i]  = inL + wetL * level;
         right[i] = inR + wetR * level;
@@ -1030,6 +1070,12 @@ void CoroaAmpProcessor::upgradeModState (const juce::XmlElement& xml)
                 return child;
         return nullptr;
     };
+    if (const auto* delay = find ("delayType"); delay != nullptr && find ("delayMod") == nullptr
+                                                && juce::roundToInt (delay->getDoubleAttribute ("value")) == 2)
+    {
+        apvts.getParameter ("delayType")->setValueNotifyingHost (0.0f);
+        apvts.getParameter ("delayMod")->setValueNotifyingHost (1.0f);
+    }
     const auto* oldType = find ("modType");
     if (oldType == nullptr || find ("chorusOn") != nullptr)
         return;
