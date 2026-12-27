@@ -253,7 +253,7 @@ struct CoroaAmpEditor::Impl
     juce::ComboBox modelBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modelAttachment;
 
-    juce::TextButton prev { "<" }, next { ">" }, preset, saveButton { "SALVAR" };
+    juce::TextButton prev { "<" }, next { ">" }, preset, saveButton { "SALVAR" }, midiButton { "MIDI" };
     MidiButton mute { "MUTE" }, power;
     TapButton tapButton;
     RightClick rightClick;
@@ -331,12 +331,13 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     }
 
     for (juce::Button* b : std::initializer_list<juce::Button*> { &impl->prev, &impl->next, &impl->preset, &impl->saveButton,
-                             &impl->mute, &impl->power, &impl->loadNam, &impl->clearNam, &impl->loadIr })
+                             &impl->mute, &impl->power, &impl->loadNam, &impl->clearNam, &impl->loadIr, &impl->midiButton })
         addAndMakeVisible (*b);
     impl->prev.onClick = [this] { stepPreset (-1); };
     impl->next.onClick = [this] { stepPreset (1); };
     impl->preset.onClick = [this] { presetMenu(); };
     impl->saveButton.onClick = [this] { save (processor.getPresetName().isEmpty()); };
+    impl->midiButton.onClick = [this] { midiMapMenu(); };
     impl->tapButton.setTriggeredOnMouseDown (true); // marca o tempo na hora do toque
     impl->tapButton.onClick = [this] { processor.tap(); refresh(); };
     addAndMakeVisible (impl->tapButton);
@@ -576,6 +577,7 @@ void CoroaAmpEditor::refresh()
     impl->tapButton.setButtonText ("   TAP  " + juce::String (juce::roundToInt (bpm)));
     impl->tapButton.beat = std::fmod (juce::Time::getMillisecondCounterHiRes(), 60000.0 / bpm) < 90.0;
     impl->tapButton.repaint();
+    impl->midiButton.setToggleState (processor.midiLearnTarget().isNotEmpty(), juce::dontSendNotification);
     impl->power.getProperties().set ("midi", view == View::tuner ? "tuner" : onParams[(int) view]);
 
     const auto files = CoroaAmpProcessor::presetFiles();
@@ -676,6 +678,8 @@ void CoroaAmpEditor::midiMenu (const juce::MouseEvent& e)
     {
         if (processor.midiLearnTarget().isNotEmpty())
             processor.midiLearn ({});
+        else
+            midiMapMenu(); // botao direito no fundo
         return;
     }
 
@@ -714,6 +718,64 @@ void CoroaAmpEditor::midiMenu (const juce::MouseEvent& e)
             if (choice == 3) p.midiForget (target);
             if (choice >= 10) p.setMidiMode (target, choice - 10);
             if (choice == 5) p.midiForgetAll();
+            safe->refresh();
+        });
+}
+
+// Botao MIDI: salvar e abrir o mapeamento, e ver o que esta mapeado.
+void CoroaAmpEditor::midiMapMenu()
+{
+    const auto targets = processor.midiTargets();
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Mapeamento MIDI (guardado neste computador)");
+    menu.addItem (1, "Salvar em arquivo...", ! targets.isEmpty());
+    menu.addItem (2, "Abrir de um arquivo...");
+    menu.addSeparator();
+    if (targets.isEmpty())
+        menu.addItem (3, "Nada mapeado: botao direito em um controle", false);
+    for (int i = 0; i < targets.size(); ++i)
+    {
+        juce::PopupMenu item;
+        item.addItem (100 + i, "Remover");
+        menu.addSubMenu (midiName (targets[i]) + "  -  " + processor.midiDescription (targets[i]), item);
+    }
+    menu.addSeparator();
+    menu.addItem (4, "Limpar tudo", ! targets.isEmpty());
+    menu.showMenuAsync (juce::PopupMenu::Options(),
+        [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), targets] (int choice)
+        {
+            if (safe == nullptr || choice == 0)
+                return;
+            if (choice == 1) safe->midiFile (true);
+            if (choice == 2) safe->midiFile (false);
+            if (choice == 4) safe->processor.midiForgetAll();
+            if (choice >= 100) safe->processor.midiForget (targets[choice - 100]);
+            safe->refresh();
+        });
+}
+
+void CoroaAmpEditor::midiFile (bool saving)
+{
+    const auto folder = CoroaAmpProcessor::midiFolder();
+    folder.createDirectory();
+    impl->chooser = std::make_unique<juce::FileChooser> (saving ? "Salvar mapeamento MIDI" : "Abrir mapeamento MIDI",
+        saving ? folder.getChildFile ("Meu controlador.coroamidi") : folder, "*.coroamidi");
+    const int chooserFlags = juce::FileBrowserComponent::canSelectFiles
+                    | (saving ? juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting
+                              : juce::FileBrowserComponent::openMode);
+    impl->chooser->launchAsync (chooserFlags,
+        [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), saving] (const juce::FileChooser& fc)
+        {
+            auto file = fc.getResult();
+            if (safe == nullptr || file == juce::File())
+                return;
+            if (saving)
+            {
+                if (! safe->processor.exportMidiMap (file.withFileExtension ("coroamidi")))
+                    safe->showError (juce::Result::fail ("Nao consegui salvar o arquivo."));
+            }
+            else if (! safe->processor.importMidiMap (file))
+                safe->showError (juce::Result::fail ("Esse arquivo nao e um mapeamento MIDI do Coroa Amp."));
             safe->refresh();
         });
 }
@@ -837,14 +899,16 @@ void CoroaAmpEditor::resized()
     // topo: navegacao de presets, salvar, mute
     auto top = headerArea.withTrimmedLeft (230).reduced (0, 14);
     impl->prev.setBounds (top.removeFromLeft (40));
-    impl->preset.setBounds (top.removeFromLeft (250));
+    impl->preset.setBounds (top.removeFromLeft (200));
     impl->next.setBounds (top.removeFromLeft (40));
-    top.removeFromLeft (20);
-    impl->saveButton.setBounds (top.removeFromLeft (100));
-    top.removeFromLeft (12);
-    impl->mute.setBounds (top.removeFromLeft (76));
-    top.removeFromLeft (12);
-    impl->tapButton.setBounds (top.removeFromLeft (100));
+    top.removeFromLeft (16);
+    impl->saveButton.setBounds (top.removeFromLeft (90));
+    top.removeFromLeft (10);
+    impl->mute.setBounds (top.removeFromLeft (70));
+    top.removeFromLeft (10);
+    impl->tapButton.setBounds (top.removeFromLeft (96));
+    top.removeFromLeft (10);
+    impl->midiButton.setBounds (top.removeFromLeft (60));
 
     auto chain = chainArea.reduced (60, 0).withTrimmedTop (24);
     const int gap = 20, w = juce::jmin (108, (chain.getWidth() - 7 * gap) / 8);

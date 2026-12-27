@@ -23,6 +23,8 @@ private:
     void chooseFile (bool capture);
     void chooseCab();
     void midiMenu (const juce::MouseEvent&);
+    void midiMapMenu();
+    void midiFile (bool saving);
     juce::String midiName (const juce::String& target) const;
     void layoutChain();
     void dropBlock (int tile, int x);

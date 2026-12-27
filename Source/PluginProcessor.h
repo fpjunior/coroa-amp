@@ -98,6 +98,10 @@ public:
     int midiMode (const juce::String& target) const;
     void setMidiMode (const juce::String& target, int mode);
     juce::String midiLearned;      // alvo que acabou de ser aprendido
+    juce::StringArray midiTargets() const; // controles que ja tem MIDI
+    static juce::File midiFolder();        // onde ficam os mapeamentos salvos em arquivo
+    bool exportMidiMap (const juce::File&) const;
+    bool importMidiMap (const juce::File&);
     juce::String midiStatus;       // ultima mensagem recebida
     uint32_t midiStatusTime = 0;
 

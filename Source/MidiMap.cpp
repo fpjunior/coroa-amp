@@ -182,7 +182,20 @@ void CoroaAmpProcessor::setMidiMode (const juce::String& target, int mode)
 }
 
 // O mapeamento e do computador (nao do preset): vale para todos os presets.
-void CoroaAmpProcessor::saveMidiMap() const
+juce::File CoroaAmpProcessor::midiFolder()
+{
+    return presetFolder().getParentDirectory().getChildFile ("MIDI");
+}
+
+juce::StringArray CoroaAmpProcessor::midiTargets() const
+{
+    juce::StringArray targets;
+    for (const auto& entry : midiMap)
+        targets.add (entry.first);
+    return targets;
+}
+
+bool CoroaAmpProcessor::exportMidiMap (const juce::File& file) const
 {
     juce::XmlElement root ("MIDI");
     for (const auto& [target, m] : midiMap)
@@ -194,14 +207,33 @@ void CoroaAmpProcessor::saveMidiMap() const
         e->setAttribute ("number", m.number);
         e->setAttribute ("mode", m.mode);
     }
-    const auto file = midiFile();
     file.getParentDirectory().createDirectory();
-    root.writeTo (file);
+    return root.writeTo (file);
+}
+
+// Troca o mapeamento atual pelo do arquivo; arquivo invalido nao muda nada.
+bool CoroaAmpProcessor::importMidiMap (const juce::File& file)
+{
+    auto root = juce::XmlDocument::parse (file);
+    if (root == nullptr || ! root->hasTagName ("MIDI"))
+        return false;
+    midiMap.clear();
+    learnTarget.clear();
+    for (auto* e : root->getChildIterator())
+        midiMap[e->getStringAttribute ("target")] = { juce::jlimit (0, 2, e->getIntAttribute ("kind")),
+            e->getIntAttribute ("channel"), e->getIntAttribute ("number"),
+            juce::jlimit (0, 2, e->getIntAttribute ("mode", e->getBoolAttribute ("follow") ? midiFollow : midiPress)) };
+    saveMidiMap();
+    return true;
+}
+
+void CoroaAmpProcessor::saveMidiMap() const
+{
+    exportMidiMap (midiFile());
 }
 
 void CoroaAmpProcessor::loadMidiMap()
 {
-    midiMap.clear();
     if (auto root = juce::XmlDocument::parse (midiFile()))
         for (auto* e : root->getChildIterator())
             midiMap[e->getStringAttribute ("target")] = { juce::jlimit (0, 2, e->getIntAttribute ("kind")),

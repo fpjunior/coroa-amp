@@ -114,6 +114,8 @@ Solo, fone com fio e apps pesados fechados.
 - Se não responder como esperado, botão direito → **Como o botão responde**.
 - Knobs aceitam pedal de expressão (CC).
 - O mapeamento fica salvo no computador e vale para todos os presets.
+- Botão **MIDI** no topo: **Salvar em arquivo** (backup, outro computador, um mapa por controlador),
+  **Abrir de um arquivo**, ver o que está mapeado, remover um item ou limpar tudo.
 - No Logic, o AU agora aparece como efeito controlado por MIDI (*MIDI-controlled Effects*).
 
 **IRs:** a lista do gabinete mostra os embutidos, os arquivos em `assets/local` e os da pasta aberta por
