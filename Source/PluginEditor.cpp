@@ -245,6 +245,7 @@ struct CoroaAmpEditor::Impl
     juce::Image amp = art (ArtData::amp_png, ArtData::amp_pngSize);
     juce::Image cabinet = art (ArtData::cab_png, ArtData::cab_pngSize);
     juce::Image back = art (ArtData::fundo_jpg, ArtData::fundo_jpgSize);
+    juce::Image logo = art (ArtData::logo_png, ArtData::logo_pngSize);
 
     // amp: GAIN BASS MID TREBLE PRESENCE MASTER; barra: INPUT GATE; caixa: CAB MIX
     std::array<juce::Slider, 10> knobs;
@@ -253,9 +254,9 @@ struct CoroaAmpEditor::Impl
     juce::ComboBox modelBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modelAttachment;
 
-    juce::TextButton prev { "<" }, next { ">" }, preset, saveButton { "SALVAR" }, midiButton { "MIDI" };
+    juce::TextButton prev { "<" }, next { ">" }, preset, saveButton { "SALVAR" };
     MidiButton mute { "MUTE" }, power;
-    TapButton tapButton;
+    TapButton tapButton, midiButton; // com a luzinha de tempo / de MIDI recebido
     RightClick rightClick;
     juce::TextButton loadNam { "Carregar captura" }, clearNam { "X" }, loadIr { "Carregar IR" };
     juce::Label namName;
@@ -337,6 +338,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     impl->next.onClick = [this] { stepPreset (1); };
     impl->preset.onClick = [this] { presetMenu(); };
     impl->saveButton.onClick = [this] { save (processor.getPresetName().isEmpty()); };
+    impl->midiButton.setButtonText ("   MIDI");
     impl->midiButton.onClick = [this] { midiMapMenu(); };
     impl->tapButton.setTriggeredOnMouseDown (true); // marca o tempo na hora do toque
     impl->tapButton.onClick = [this] { processor.tap(); refresh(); };
@@ -579,6 +581,9 @@ void CoroaAmpEditor::refresh()
     impl->tapButton.beat = std::fmod (juce::Time::getMillisecondCounterHiRes(), 60000.0 / bpm) < 90.0;
     impl->tapButton.repaint();
     impl->midiButton.setToggleState (processor.midiLearnTarget().isNotEmpty(), juce::dontSendNotification);
+    impl->midiButton.beat = processor.midiStatusTime != 0 // pisca a cada mensagem do controlador
+                         && juce::Time::getMillisecondCounter() - processor.midiStatusTime < 150;
+    impl->midiButton.repaint();
     impl->power.getProperties().set ("midi", view == View::tuner ? "tuner" : onParams[(int) view]);
 
     const auto files = CoroaAmpProcessor::presetFiles();
@@ -909,7 +914,7 @@ void CoroaAmpEditor::resized()
     top.removeFromLeft (10);
     impl->tapButton.setBounds (top.removeFromLeft (96));
     top.removeFromLeft (10);
-    impl->midiButton.setBounds (top.removeFromLeft (60));
+    impl->midiButton.setBounds (top.removeFromLeft (70));
 
     auto chain = chainArea.reduced (60, 0).withTrimmedTop (24);
     const int gap = 20, w = juce::jmin (108, (chain.getWidth() - 6 * gap) / 7);
@@ -978,7 +983,7 @@ void CoroaAmpEditor::resized()
     impl->tunerCard.setBounds (row.removeFromLeft (cw));
 }
 
-// Faixa sobre o titulo da cadeia enquanto aprende (e logo depois).
+// Faixa sobre o titulo da cadeia so enquanto aprende (e a confirmacao).
 void CoroaAmpEditor::paintOverChildren (juce::Graphics& g)
 {
     const auto target = processor.midiLearnTarget();
@@ -986,9 +991,8 @@ void CoroaAmpEditor::paintOverChildren (juce::Graphics& g)
     if (target.isNotEmpty())
         message = "MIDI LEARN: pise no botao para \"" + midiName (target) + "\""
                 + "  (botao direito cancela)";
-    else if (processor.midiStatus.isNotEmpty() && juce::Time::getMillisecondCounter() - processor.midiStatusTime < 2500)
-        message = processor.midiLearned.isEmpty() ? "MIDI recebido: " + processor.midiStatus
-                : "PRONTO: \"" + midiName (processor.midiLearned) + "\" ligado ao " + processor.midiStatus;
+    else if (processor.midiLearned.isNotEmpty() && juce::Time::getMillisecondCounter() - processor.midiStatusTime < 2500)
+        message = "PRONTO: \"" + midiName (processor.midiLearned) + "\" ligado ao " + processor.midiStatus;
     if (message.isEmpty())
         return;
     const auto bar = chainArea.withHeight (24).reduced (16, 2);
@@ -1069,10 +1073,11 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
         g.fillRect (r.withHeight (1));
 
     g.setColour (gold);
-    g.setFont (juce::FontOptions (25.0f, juce::Font::bold));
-    g.drawText ("COROA AMP", headerArea.withWidth (220).withTrimmedLeft (22), juce::Justification::centredLeft);
+    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+    g.drawImageWithin (impl->logo, headerArea.getX() + 18, headerArea.getY() + 3, 196, headerArea.getHeight() - 6,
+                       juce::RectanglePlacement::centred);
     g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-    g.drawText ("CADEIA DE SINAL  -  arraste um bloco para mudar a ordem", chainArea.withTrimmedLeft (22).withHeight (26), juce::Justification::centredLeft);
+    g.drawText ("CADEIA DE SINAL", chainArea.withTrimmedLeft (22).withHeight (26), juce::Justification::centredLeft);
 
     // medidores
     auto meters = headerArea.withTrimmedLeft (juce::jmax (880, headerArea.getWidth() - 270)).reduced (14, 20);

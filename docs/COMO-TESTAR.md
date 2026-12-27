@@ -136,3 +136,5 @@ Solo, fone com fio e apps pesados fechados.
 
 A cauda do delay e do reverb anterior continua soando até terminar, com os ajustes que tinha, e o som
 novo começa limpo.
+
+Depois de mapeado, só um pontinho no botão **MIDI** pisca a cada pisada.
