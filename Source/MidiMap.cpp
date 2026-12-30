@@ -113,6 +113,12 @@ void CoroaAmpProcessor::runMidiAction (const juce::String& target, const Mapping
         return;
     }
 
+    if (target == "driveType")
+    {
+        if (press) selectDriveType ((juce::roundToInt (this->param ("driveType")) + 1) % 4);
+        return;
+    }
+
     if (target == "reverbType")
     {
         if (press) selectReverbType ((juce::roundToInt (this->param ("reverbType")) + 1) % 4);

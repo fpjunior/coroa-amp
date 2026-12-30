@@ -8,7 +8,7 @@
 namespace
 {
 // Parametros que cada cena guarda (o tempo do delay e global).
-const char* const sceneIds[] = { "inputGain", "drive", "driveTone", "driveLevel", "ampGain", "bass", "mid",
+const char* const sceneIds[] = { "inputGain", "drive", "driveTone", "driveLevel", "driveType", "ampGain", "bass", "mid",
     "treble", "presence", "delayMix", "delayFeedback", "delayTone", "delaySync", "delayDiv", "delayPing", "delayType",
     "delayMod", "delayModDepth", "delayDivL", "delayDivR",
     "reverbMix", "reverbSize", "reverbTone", "outputGain", "driveOn", "delayOn", "reverbOn", "cabOn", "ampOn", "cabMix",
@@ -159,6 +159,10 @@ const juce::StringArray delayMemoryIds { "delayDiv", "delayFeedback", "delayMix"
                                          "delayPing", "delayMod", "delayModDepth", "delayDivL", "delayDivR" };
 const juce::StringArray reverbMemoryIds { "reverbMix", "reverbSize", "reverbTone", "reverbShimmer",
                                           "reverbPreDelay", "reverbDuck" };
+const juce::StringArray driveMemoryIds { "drive", "driveTone", "driveLevel" };
+// ponto de partida de cada drive (mesma ordem): overdrive, boost, distortion, fuzz
+constexpr float driveStart[4][3] = { { 45.0f, 56.0f, 0.0f }, { 40.0f, 75.0f, 0.0f },
+                                     { 55.0f, 55.0f, 0.0f }, { 65.0f, 45.0f, 0.0f } };
 // ponto de partida do hall e do plate (mesma ordem da lista acima)
 constexpr float hallStart[]  = { 35.0f, 65.0f, 55.0f, 30.0f, 60.0f, 55.0f };
 constexpr float plateStart[] = { 30.0f, 60.0f, 70.0f, 30.0f, 35.0f, 45.0f };
@@ -206,6 +210,11 @@ void CoroaAmpProcessor::selectDelayType (int type)
     selectType ("DELAYMEM", "delayType", delayMemoryIds, type, nullptr);
 }
 
+void CoroaAmpProcessor::selectDriveType (int type)
+{
+    selectType ("DRIVEMEM", "driveType", driveMemoryIds, type, driveStart[juce::jlimit (0, 3, type)]);
+}
+
 void CoroaAmpProcessor::selectReverbType (int type)
 {
     selectType ("REVMEM", "reverbType", reverbMemoryIds, type,
@@ -217,6 +226,7 @@ void CoroaAmpProcessor::applyScene (int index)
     ensureScenes();
     rememberTypeSettings ("DELAYMEM", "delayType", delayMemoryIds);
     rememberTypeSettings ("REVMEM", "reverbType", reverbMemoryIds);
+    rememberTypeSettings ("DRIVEMEM", "driveType", driveMemoryIds);
     const Switching change (*this);
     const auto scene = apvts.state.getChildWithName ("SCENES").getChild (index);
     apvts.state.setProperty ("scene", index, nullptr);
@@ -468,6 +478,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
     knob ("ampGain", "Amp Gain", -12.0f, 12.0f, 0.0f);
     knob ("driveTone", "Drive Tone", 0.0f, 100.0f, 56.0f);
     knob ("driveLevel", "Drive Level", -12.0f, 12.0f, 0.0f);
+    params.push_back (std::make_unique<juce::AudioParameterChoice> ( // o 0 e o drive de sempre
+        juce::ParameterID { "driveType", 1 }, "Drive Type",
+        juce::StringArray { "Overdrive", "Boost", "Distortion", "Fuzz" }, 0));
     knob ("reverbSize", "Reverb Size", 0.0f, 100.0f, 50.0f);
     knob ("reverbTone", "Reverb Tone", 0.0f, 100.0f, 55.0f);
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
@@ -536,6 +549,7 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     // Todos os filtros recebem coeficientes antes do reset (define a ordem do estado)
     drivePre.coefficients  = Coefs::makeFirstOrderHighPass (sampleRate * 4.0, 140.0f);
+    drivePost.coefficients = Coefs::makeFirstOrderHighPass (sampleRate * 4.0, 25.0f); // tira o DC do fuzz
     driveTone.coefficients = Coefs::makeLowPass (sampleRate * 4.0, 5500.0f);
     ampTight.coefficients  = Coefs::makeHighPass (sampleRate, 80.0f);
     ampTone.coefficients   = Coefs::makeLowPass (sampleRate, 7000.0f);
@@ -551,7 +565,7 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     presenceF.coefficients = Coefs::makeHighShelf (sampleRate, 4500.0f, 0.707f, 1.0f);
     updateTone();
 
-    for (auto* f : { &drivePre, &driveTone, &ampTight, &ampTone, &dcBlock, &cabHP, &cabBody,
+    for (auto* f : { &drivePre, &drivePost, &driveTone, &ampTight, &ampTone, &dcBlock, &cabHP, &cabBody,
                      &cabBite, &cabLP1, &cabLP2, &bassF, &midF, &trebleF, &presenceF })
         f->reset();
 
@@ -751,6 +765,11 @@ void CoroaAmpProcessor::processDrive (int num)
     driveAmount.setTargetValue (driveOn ? param ("drive") / 100.0f : 0.0f);
     *driveTone.coefficients = juce::dsp::IIR::ArrayCoefficients<float>::makeLowPass (
         currentSampleRate * 4.0, (float) (1500.0 * std::pow (10.0, param ("driveTone") / 100.0)));
+    const int type = juce::roundToInt (param ("driveType"));
+    enum { overdrive, boost, distortion, fuzz };
+    constexpr float lowCutHz[] = { 140.0f, 90.0f, 220.0f, 45.0f };
+    *drivePre.coefficients = juce::dsp::IIR::ArrayCoefficients<float>::makeFirstOrderHighPass (
+        currentSampleRate * 4.0, lowCutHz[type]);
     float* channels[] = { x };
     juce::dsp::AudioBlock<float> block (channels, 1, (size_t) num);
     auto up = oversampling.processSamplesUp (block);
@@ -762,10 +781,25 @@ void CoroaAmpProcessor::processDrive (int num)
             amount = driveAmount.getNextValue();
         const float clean = u[i];
         const float tight = drivePre.processSample (clean);
-        const float pre = 1.0f + amount * 40.0f;
-        // leve assimetria = harmonicos pares; volume compensado
-        float shaped = (std::tanh (tight * pre + 0.15f) - std::tanh (0.15f)) / std::sqrt (1.0f + amount * 6.0f);
-        shaped = driveTone.processSample (shaped);
+        float shaped;
+        if (type == boost) // so ganho, ate +20 dB, arredondando os picos
+            shaped = 1.4f * std::tanh (tight * (1.0f + amount * 9.0f) / 1.4f);
+        else if (type == distortion) // dois estagios, corte mais duro e apertado
+        {
+            const float first = std::tanh (tight * (1.0f + amount * 120.0f));
+            shaped = 0.42f * juce::jlimit (-0.8f, 0.8f, 1.6f * first) / (1.0f + 0.25f * amount);
+        }
+        else if (type == fuzz) // muito ganho e bem assimetrico
+        {
+            auto curve = [] (float z) { return z > 0.0f ? 1.0f - std::exp (-z) : -0.55f * (1.0f - std::exp (z / 0.55f)); };
+            shaped = 0.42f * (curve (tight * (1.0f + amount * 260.0f) + 0.25f) - curve (0.25f));
+        }
+        else // overdrive: leve assimetria = harmonicos pares; volume compensado
+        {
+            const float pre = 1.0f + amount * 40.0f;
+            shaped = (std::tanh (tight * pre + 0.15f) - std::tanh (0.15f)) / std::sqrt (1.0f + amount * 6.0f);
+        }
+        shaped = driveTone.processSample (drivePost.processSample (shaped));
         const float blend = juce::jmin (1.0f, amount * 6.0f); // drive 0 = limpo
         u[i] = clean + (shaped - clean) * blend;
     }

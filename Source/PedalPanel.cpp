@@ -22,6 +22,18 @@ PedalPanel::PedalPanel (CoroaAmpProcessor& p, const juce::Image& art, const juce
     }
 }
 
+void PedalPanel::setTypes (const char* paramId, std::vector<Type> list, std::function<void (int)> select)
+{
+    typeId = paramId;
+    types = std::move (list);
+    selectType = std::move (select);
+}
+
+juce::Rectangle<float> PedalPanel::typeArea (int slot) const
+{
+    return onPedal (72.0f + 116.0f * (float) slot, 28, 110, 46);
+}
+
 juce::Rectangle<float> PedalPanel::pedalBounds() const
 {
     const auto space = getLocalBounds().toFloat().reduced (4.0f);
@@ -58,8 +70,23 @@ void PedalPanel::paint (juce::Graphics& g)
         g.setFont (juce::FontOptions (height * s, juce::Font::bold));
         g.drawText (t, area, juce::Justification::centred, false);
     };
-    for (const auto& k : info)
-        text (k.name, onPedal (k.x - 100, k.y + 84, 200, 32), 28, cream);
+    const int current = typeId == nullptr ? 0 : juce::roundToInt (processor.apvts.getRawParameterValue (typeId)->load());
+    const char* gainName = nullptr;
+    for (int i = 0; i < (int) types.size(); ++i)
+    {
+        const auto area = typeArea (i);
+        const bool selected = types[(size_t) i].value == current;
+        if (selected)
+            gainName = types[(size_t) i].gainName;
+        g.setColour (juce::Colours::black.withAlpha (selected ? 0.65f : 0.4f));
+        g.fillRoundedRectangle (area, 8.0f * s);
+        g.setColour (selected ? accent : cream.withAlpha (0.28f));
+        g.drawRoundedRectangle (area, 8.0f * s, (selected ? 3.0f : 1.5f) * s);
+        text (types[(size_t) i].name, area, 26, cream.withAlpha (selected ? 1.0f : 0.85f));
+    }
+    for (size_t i = 0; i < info.size(); ++i)
+        text (i == 0 && gainName != nullptr ? gainName : info[i].name,
+              onPedal (info[i].x - 100, info[i].y + 84, 200, 32), 28, cream);
     text ("COROA", onPedal (100, 498, 400, 34), 30, accent);
     text (title, onPedal (60, 530, 480, 72), title.length() > 7 ? 56.0f : 72.0f, cream);
 
@@ -77,12 +104,24 @@ void PedalPanel::paint (juce::Graphics& g)
 
 juce::String PedalPanel::midiTargetAt (juce::Point<float> p) const
 {
+    for (int i = 0; i < (int) types.size(); ++i)
+        if (typeArea (i).contains (p))
+            return typeId;
     return onPedal (235, 637, 130, 130).contains (p) ? juce::String (onId) : juce::String();
 }
 
 void PedalPanel::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.mods.isPopupMenu() || ! onPedal (235, 637, 130, 130).contains (e.position))
+    if (e.mods.isPopupMenu())
+        return;
+    for (int i = 0; i < (int) types.size(); ++i)
+        if (typeArea (i).contains (e.position))
+        {
+            selectType (types[(size_t) i].value);
+            repaint();
+            return;
+        }
+    if (! onPedal (235, 637, 130, 130).contains (e.position))
         return;
     if (auto* param = processor.apvts.getParameter (onId))
     {

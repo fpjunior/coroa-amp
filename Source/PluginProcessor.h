@@ -86,6 +86,7 @@ public:
     // Troca o tipo do delay: cada tipo guarda os proprios ajustes.
     void selectDelayType (int type);
     void selectReverbType (int type);
+    void selectDriveType (int type);
 
     // Arquivos de IR em assets/local e na pasta IRs do usuario
     static juce::File irFolder();
@@ -168,7 +169,7 @@ private:
 
     juce::dsp::Oversampling<float> oversampling { 1, 2, // mono, 4x
         juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true };
-    juce::dsp::IIR::Filter<float> drivePre, driveTone, ampTight, ampTone, dcBlock;
+    juce::dsp::IIR::Filter<float> drivePre, drivePost, driveTone, ampTight, ampTone, dcBlock;
     juce::dsp::IIR::Filter<float> cabHP, cabBody, cabBite, cabLP1, cabLP2; // caixa embutida
     juce::dsp::IIR::Filter<float> bassF, midF, trebleF, presenceF;
     // caudas: um motor ativo e os anteriores terminando de soar

@@ -10,6 +10,9 @@ public:
 
     PedalPanel (CoroaAmpProcessor&, const juce::Image&, const juce::String& title,
                 juce::Colour accent, const char* onParamId, const std::vector<Knob>&);
+    // botoes no alto do pedal; o primeiro knob muda de nome conforme o tipo
+    struct Type { const char* name; int value; const char* gainName; };
+    void setTypes (const char* paramId, std::vector<Type>, std::function<void (int)> select);
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -17,6 +20,10 @@ public:
 
 private:
     juce::Rectangle<float> pedalBounds() const;
+    juce::Rectangle<float> typeArea (int slot) const;
+    const char* typeId = nullptr;
+    std::vector<Type> types;
+    std::function<void (int)> selectType;
     juce::Rectangle<float> onPedal (float x, float y, float w, float h) const;
 
     CoroaAmpProcessor& processor;

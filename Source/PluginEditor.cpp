@@ -399,6 +399,9 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     impl->drivePanel = std::make_unique<PedalPanel> (processor, art (ArtData::pedal_drive_png, ArtData::pedal_drive_pngSize),
         "DRIVE", juce::Colour (0xffffd27a), "driveOn", std::vector<PedalPanel::Knob> {
             { "drive", "DRIVE", 162, 160 }, { "driveLevel", "LEVEL", 438, 160 }, { "driveTone", "TONE", 300, 330 } });
+    impl->drivePanel->setTypes ("driveType",
+        { { "BOOST", 1, "BOOST" }, { "DRIVE", 0, "DRIVE" }, { "DIST", 2, "GAIN" }, { "FUZZ", 3, "FUZZ" } },
+        [this] (int type) { processor.selectDriveType (type); });
     addChildComponent (*impl->compPanel);
     impl->reverbPanel = std::make_unique<ReverbPanel> (processor);
     addChildComponent (*impl->delayPanel);
@@ -569,7 +572,8 @@ void CoroaAmpEditor::refresh()
     const juce::String details[] = {
         tuning ? "mudo" : "desligado",
         juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("compSustain")->load())) + "%",
-        juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("drive")->load())) + "%",
+        processor.apvts.getParameter ("driveType")->getCurrentValueAsText().replace ("Overdrive", "Drive").replace ("Distortion", "Dist")
+            + " " + juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("drive")->load())) + "%",
         captureName,
         processor.getCabChoice().isEmpty() ? "simples" : "IR",
         modDetail,

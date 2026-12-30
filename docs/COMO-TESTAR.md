@@ -153,3 +153,12 @@ Depois de mapeado, só um pontinho no botão **MIDI** pisca a cada pisada.
 
 As duas cabeças leem a mesma fita: cada uma toca a sua nota de um lado (L e R), e o desenho
 das duas se repete no tempo da figura mais longa. Com **PING**, o desenho troca de lado a cada volta.
+
+## Drive
+
+- **BOOST:** só ganho (até +20 dB), para empurrar o amp ou subir o solo.
+- **DRIVE:** o drive de antes, sem mudança.
+- **DIST:** bem mais ganho, corte duro e graves apertados.
+- **FUZZ:** ganho extremo, assimétrico, com os graves abertos.
+
+Cada tipo guarda os próprios knobs.
