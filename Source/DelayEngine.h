@@ -83,7 +83,7 @@ public:
             spin -= std::floor (spin);
             const float moveL = wobble * (float) std::sin (twoPi * spin);
             const float moveR = wobble * (float) std::cos (twoPi * spin);
-            float wetL, wetR;
+            float wetL, wetR, again0 = 0.0f, again1 = 0.0f; // again = o que volta no multi head
             if (backwards)
             {
                 // duas cabecas lendo para tras, uma entra enquanto a outra sai
@@ -102,6 +102,19 @@ public:
                 wetL += b * b * read (0, other, moveL, true);
                 wetR = a * a * read (1, phase, moveR, false);
                 wetR += b * b * read (1, other, moveR, true);
+            }
+            else if (multi)
+            {
+                // duas cabecas na MESMA fita: cada uma toca a sua nota, num lado;
+                // so a mais longa realimenta, entao o desenho ritmico se repete limpo
+                const float longest = juce::jmax (tl, tr);
+                const float a0 = line.popSample (0, tl + moveL, false), b0 = line.popSample (0, tr + moveL, false);
+                const float a1 = line.popSample (1, tl + moveL, false), b1 = line.popSample (1, tr + moveL, false);
+                again0 = line.popSample (0, longest + moveL, true);
+                again1 = line.popSample (1, longest + moveL, true);
+                // PING: a cada volta o desenho troca de lado
+                wetL = 1.3f * (a0 + b1);
+                wetR = 1.3f * (b0 + a1);
             }
             else
             {
@@ -125,7 +138,13 @@ public:
 
             const float in = feed.getNextValue();
             const float l = inL[i] * in, r = inR[i] * in;
-            if (multi || backwards) // PING cruza as repeticoes
+            if (multi)
+            {
+                const float mono = stereoIn ? 0.5f * (l + r) : l;
+                line.pushSample (0, mono + (s.ping ? again1 : again0) * s.feedback);
+                line.pushSample (1, s.ping ? again0 * s.feedback : 0.0f);
+            }
+            else if (backwards) // PING cruza as repeticoes
             {
                 line.pushSample (0, l + (s.ping ? loopR : loopL) * s.feedback);
                 line.pushSample (1, r + (s.ping ? loopL : loopR) * s.feedback);

@@ -148,3 +148,8 @@ Depois de mapeado, só um pontinho no botão **MIDI** pisca a cada pisada.
 - **PRE-DELAY** (0 a 200 ms) separa a nota do começo do reverb.
 - **FRENTE** abaixa o reverb enquanto você toca; nas pausas a cauda cresce.
 - Cada tipo guarda os próprios knobs.
+
+## Delay multi head
+
+As duas cabeças leem a mesma fita: cada uma toca a sua nota de um lado (L e R), e o desenho
+das duas se repete no tempo da figura mais longa. Com **PING**, o desenho troca de lado a cada volta.
