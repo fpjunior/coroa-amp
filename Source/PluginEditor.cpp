@@ -441,10 +441,10 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     dot (5, 162, 142, 150, "chorusRate", true);
     dot (5, 438, 142, 150, "chorusDepth", true);
     dot (5, 300, 270, 150, "chorusMix", true);
-    dot (7, 162, 142, 150, "reverbMix", true);
-    dot (7, 438, 142, 150, "reverbSize", true);
-    dot (7, 162, 372, 150, "reverbTone", true);
-    dot (7, 438, 372, 150, "reverbShimmer", true);
+    dot (7, 140, 188, 150, "reverbMix", true);
+    dot (7, 367, 188, 150, "reverbSize", true);
+    dot (7, 594, 188, 150, "reverbTone", true);
+    dot (7, 820, 188, 150, "reverbPreDelay", true);
 
     for (int i = 0; i < CoroaAmpProcessor::numScenes; ++i)
     {
@@ -561,7 +561,7 @@ void CoroaAmpEditor::refresh()
         processor.getCabChoice().isEmpty() ? "simples" : "IR",
         modDetail,
         juce::String (juce::roundToInt (processor.currentDelayMs.load())) + " ms",
-        juce::String (on ("reverbSwell") ? "Swell + " : "") + (on ("reverbType") ? "Cloud " : "Room ")
+        juce::String (on ("reverbSwell") ? "Swell + " : "") + processor.apvts.getParameter ("reverbType")->getCurrentValueAsText() + " "
             + juce::String (juce::roundToInt (processor.apvts.getRawParameterValue ("reverbMix")->load())) + "%" };
     for (size_t i = 0; i < 8; ++i)
     {

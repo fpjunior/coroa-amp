@@ -12,7 +12,7 @@ const char* const sceneIds[] = { "inputGain", "drive", "driveTone", "driveLevel"
     "treble", "presence", "delayMix", "delayFeedback", "delayTone", "delaySync", "delayDiv", "delayPing", "delayType",
     "delayMod", "delayModDepth", "delayDivL", "delayDivR",
     "reverbMix", "reverbSize", "reverbTone", "outputGain", "driveOn", "delayOn", "reverbOn", "cabOn", "ampOn", "cabMix",
-    "reverbType", "reverbShimmer", "ampModel", "cut",
+    "reverbType", "reverbShimmer", "reverbPreDelay", "reverbDuck", "ampModel", "cut",
     "reverbSwell", "swellTime",
     "compOn", "compSustain", "compAttack", "compLevel", "compBlend",
     "modOn",
@@ -154,25 +154,31 @@ int CoroaAmpProcessor::getCurrentScene() const
 
 namespace
 {
-// O que cada tipo de delay guarda. O TIME fica de fora: e o tempo da musica (TAP).
-const char* const delayMemoryIds[] = { "delayDiv", "delayFeedback", "delayMix", "delayTone", "delaySync",
-                                       "delayPing", "delayMod", "delayModDepth", "delayDivL", "delayDivR" };
+// O que cada tipo guarda. O TIME do delay fica de fora: e o tempo da musica (TAP).
+const juce::StringArray delayMemoryIds { "delayDiv", "delayFeedback", "delayMix", "delayTone", "delaySync",
+                                         "delayPing", "delayMod", "delayModDepth", "delayDivL", "delayDivR" };
+const juce::StringArray reverbMemoryIds { "reverbMix", "reverbSize", "reverbTone", "reverbShimmer",
+                                          "reverbPreDelay", "reverbDuck" };
+// ponto de partida do hall e do plate (mesma ordem da lista acima)
+constexpr float hallStart[]  = { 35.0f, 65.0f, 55.0f, 30.0f, 60.0f, 55.0f };
+constexpr float plateStart[] = { 30.0f, 60.0f, 70.0f, 30.0f, 35.0f, 45.0f };
 }
 
-void CoroaAmpProcessor::rememberDelaySettings()
+void CoroaAmpProcessor::rememberTypeSettings (const char* memoryName, const char* typeId, const juce::StringArray& ids)
 {
-    const int type = juce::roundToInt (param ("delayType"));
-    auto memory = apvts.state.getOrCreateChildWithName ("DELAYMEM", nullptr);
+    const int type = juce::roundToInt (param (typeId));
+    auto memory = apvts.state.getOrCreateChildWithName (memoryName, nullptr);
     while (memory.getNumChildren() < 4)
         memory.appendChild (juce::ValueTree ("TYPE"), nullptr);
     auto entry = memory.getChild (type);
-    for (auto* id : delayMemoryIds)
-        entry.setProperty (id, param (id), nullptr);
+    for (const auto& id : ids)
+        entry.setProperty (id, apvts.getRawParameterValue (id)->load(), nullptr);
 }
 
-void CoroaAmpProcessor::selectDelayType (int type)
+void CoroaAmpProcessor::selectType (const char* memoryName, const char* typeId, const juce::StringArray& ids,
+                                    int type, const float* firstTime)
 {
-    auto set = [this] (const char* id, float value)
+    auto set = [this] (const juce::String& id, float value)
     {
         if (auto* p = apvts.getParameter (id))
         {
@@ -182,21 +188,35 @@ void CoroaAmpProcessor::selectDelayType (int type)
         }
     };
     type = juce::jlimit (0, 3, type);
-    if (type == juce::roundToInt (param ("delayType")))
+    if (type == juce::roundToInt (param (typeId)))
         return;
-    rememberDelaySettings();
-    const auto entry = apvts.state.getChildWithName ("DELAYMEM").getChild (type);
+    rememberTypeSettings (memoryName, typeId, ids);
+    const auto entry = apvts.state.getChildWithName (memoryName).getChild (type);
     const Switching change (*this); // a cauda do tipo anterior termina como estava
-    set ("delayType", (float) type);
-    for (auto* id : delayMemoryIds) // na primeira vez, os knobs ficam como estao
-        if (entry.hasProperty (id))
-            set (id, (float) entry.getProperty (id));
+    set (typeId, (float) type);
+    for (int i = 0; i < ids.size(); ++i) // primeira vez: ponto de partida, ou knobs como estao
+        if (entry.hasProperty (ids[i]))
+            set (ids[i], (float) entry.getProperty (ids[i]));
+        else if (firstTime != nullptr)
+            set (ids[i], firstTime[i]);
+}
+
+void CoroaAmpProcessor::selectDelayType (int type)
+{
+    selectType ("DELAYMEM", "delayType", delayMemoryIds, type, nullptr);
+}
+
+void CoroaAmpProcessor::selectReverbType (int type)
+{
+    selectType ("REVMEM", "reverbType", reverbMemoryIds, type,
+                type == ReverbEngine::hall ? hallStart : type == ReverbEngine::plate ? plateStart : nullptr);
 }
 
 void CoroaAmpProcessor::applyScene (int index)
 {
     ensureScenes();
-    rememberDelaySettings();
+    rememberTypeSettings ("DELAYMEM", "delayType", delayMemoryIds);
+    rememberTypeSettings ("REVMEM", "reverbType", reverbMemoryIds);
     const Switching change (*this);
     const auto scene = apvts.state.getChildWithName ("SCENES").getChild (index);
     apvts.state.setProperty ("scene", index, nullptr);
@@ -451,8 +471,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
     knob ("reverbSize", "Reverb Size", 0.0f, 100.0f, 50.0f);
     knob ("reverbTone", "Reverb Tone", 0.0f, 100.0f, 55.0f);
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID { "reverbType", 1 }, "Reverb Type", juce::StringArray { "Room", "Cloud" }, 0));
+        juce::ParameterID { "reverbType", 1 }, "Reverb Type", juce::StringArray { "Room", "Cloud", "Hall", "Plate" }, 0));
     knob ("reverbShimmer", "Reverb Shimmer", 0.0f, 100.0f, 30.0f);
+    knob ("reverbPreDelay", "Reverb Pre-Delay", 0.0f, 200.0f, 0.0f);
+    knob ("reverbDuck", "Reverb Frente", 0.0f, 100.0f, 0.0f);
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "reverbSwell", 1 }, "Swell", false));
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
@@ -545,6 +567,8 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         reverbs[(size_t) i].prepare (sampleRate, maxBlockSize);
     }
     timeInput.setSize (2, maxBlockSize);
+    duckEnvelope.assign ((size_t) maxBlockSize, 0.0f);
+    duckLevel = 0.0f;
     seenSerial = switchSerial.load();
     dip = 1.0f;
     limiter.prepare (stereoSpec);
@@ -869,7 +893,9 @@ void CoroaAmpProcessor::processReverb (int num)
     {
         auto& r = reverbs[(size_t) activeTail].settings;
         r.on = param ("reverbOn") > 0.5f;
-        r.useCloud = param ("reverbType") > 0.5f;
+        r.type = juce::roundToInt (param ("reverbType"));
+        r.preDelayMs = param ("reverbPreDelay");
+        r.duck = param ("reverbDuck") / 100.0f;
         r.mix = param ("reverbMix") / 100.0f;
         r.size = param ("reverbSize") / 100.0f;
         r.tone = param ("reverbTone") / 100.0f;
@@ -879,7 +905,8 @@ void CoroaAmpProcessor::processReverb (int num)
         timeInput.copyFrom (c, 0, work, c, 0, num);
     for (int i = 0; i < numTails; ++i)
         reverbs[(size_t) i].process (timeInput.getReadPointer (0), timeInput.getReadPointer (1),
-                                     work.getWritePointer (0), work.getWritePointer (1), num, i == activeTail);
+                                     work.getWritePointer (0), work.getWritePointer (1), num, i == activeTail,
+                                     duckEnvelope.data());
 }
 
 // Abaixa o som antes do delay/reverb enquanto a captura ou o IR sao trocados,
@@ -917,6 +944,19 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
         const float target = gateEnv > threshold ? 1.0f : 0.0f;
         gateGain += (target - gateGain) * (target > gateGain ? open : close);
         x[i] *= gateGain * inGain.getNextValue();
+    }
+
+    // envelope da guitarra limpa (FRENTE do reverb): sobe rapido, solta devagar
+    {
+        const float up   = (float) (1.0 - std::exp (-1.0 / (0.005 * currentSampleRate)));
+        const float down = (float) (1.0 - std::exp (-1.0 / (0.300 * currentSampleRate)));
+        const auto* guitar = work.getReadPointer (0);
+        for (int i = 0; i < num; ++i)
+        {
+            const float level = std::abs (guitar[i]);
+            duckLevel += (level - duckLevel) * (level > duckLevel ? up : down);
+            duckEnvelope[(size_t) i] = duckLevel;
+        }
     }
 
     // o swell escuta a guitarra limpa; o ganho entra antes do primeiro delay/reverb

@@ -140,3 +140,11 @@ A cauda do delay e do reverb anterior continua soando até terminar, com os ajus
 novo começa limpo.
 
 Depois de mapeado, só um pontinho no botão **MIDI** pisca a cada pisada.
+
+## Reverb
+
+- **ROOM** (sala), **HALL** (grande e escuro, até 22 s), **PLATE** (brilhante e denso, até 12 s) e
+  **CLOUD** (ambiência com shimmer, até 24 s). O **DECAY** define o tamanho da cauda.
+- **PRE-DELAY** (0 a 200 ms) separa a nota do começo do reverb.
+- **FRENTE** abaixa o reverb enquanto você toca; nas pausas a cauda cresce.
+- Cada tipo guarda os próprios knobs.

@@ -1,12 +1,14 @@
 #pragma once
 #include <juce_dsp/juce_dsp.h>
 
-// Reverb "cloud" para ambiencia de worship: pre-delay, difusao, 8 linhas
+// Reverbs de cauda longa (cloud, hall e plate): pre-delay, difusao, 8 linhas
 // realimentadas e moduladas (cauda longa e lisa) e shimmer (oitava acima).
 // Soma so o som molhado no buffer; desligado, a cauda termina sozinha.
 class CloudReverb
 {
 public:
+    enum Voice { cloud, hall, plate };
+
     void prepare (double sampleRate)
     {
         sr = sampleRate;
@@ -16,7 +18,7 @@ public:
             for (size_t i = 0; i < 4; ++i)
                 diffusers[c][i].resize (samples (diffusionMs[i] * (c == 0 ? 1.0 : 1.13)));
         for (size_t i = 0; i < N; ++i)
-            lines[i].resize (samples (lineMs[i] + 2.0));
+            lines[i].resize (samples (lineMs[i] * 1.4 + 2.0));
         shifter.resize (samples (shiftWindowMs + 2.0));
         wetGain.reset (sr, 0.08);
         inGain.reset (sr, 0.05);
@@ -40,18 +42,24 @@ public:
 
     // decay, tone e shimmer: 0..1. active = o pedal esta ligado no modo cloud.
     void process (float* left, float* right, int num, bool active,
-                  float mix, float decay, float tone, float shimmer)
+                  float mix, float decay, float tone, float shimmer, int voiceIndex = cloud)
     {
+        // linhas, cauda minima/maxima (s), pre-delay (ms), difusao, balanco, brilho, volume
+        static constexpr Voicing voicings[] = {
+            { 1.0,  1.5, 24.0, 40.0, 0.62f, 0.0009,  1800.0, 1.0f },
+            { 1.38, 2.0, 22.0, 18.0, 0.55f, 0.00035, 1500.0, 1.0f },
+            { 0.52, 0.8, 12.0,  0.0, 0.72f, 0.0002,  3000.0, 0.8f } };
+        const auto& v = voicings[juce::jlimit (0, 2, voiceIndex)];
         inGain.setTargetValue (active ? 1.0f : 0.0f);
         if (active) // desligado: mantem o volume da cauda que ficou
-            wetGain.setTargetValue (mix * 1.2f);
+            wetGain.setTargetValue (mix * 1.2f * v.gain);
 
-        const double seconds = 1.5 * std::pow (16.0, (double) decay); // 1,5 a 24 s
+        const double seconds = v.shortest * std::pow (v.longest / v.shortest, (double) decay);
         std::array<float, N> feedback {};
         for (size_t i = 0; i < N; ++i)
-            feedback[i] = (float) std::pow (10.0, -3.0 * lineMs[i] * 0.001 / seconds);
+            feedback[i] = (float) std::pow (10.0, -3.0 * lineMs[i] * v.scale * 0.001 / seconds);
         auto onePole = [this] (double hz) { return (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * hz / sr)); };
-        const float highCut = onePole (1800.0 * std::pow (7.0, (double) tone));
+        const float highCut = onePole (v.bright * std::pow (7.0, (double) tone));
         const float lowCut  = onePole (25.0);    // na realimentacao: so tira o grave sub
         const float inputCut = onePole (180.0); // na entrada: tira o embolo dos graves
         const float shimmerCut = onePole (4500.0);
@@ -65,14 +73,14 @@ public:
             const float dryL = left[s], dryR = right != nullptr ? right[s] : left[s];
 
             preDelay.push ((dryL + dryR) * 0.5f * input);
-            float delayed = preDelay.read ((float) (0.040 * sr));
+            float delayed = preDelay.read ((float) (v.preDelayMs * 0.001 * sr));
             inputLow += inputCut * (delayed - inputLow);
             delayed -= inputLow;
             float a = delayed + shiftOut * shimmerGain, b = a;
             for (size_t i = 0; i < 4; ++i)
             {
-                a = allpass (diffusers[0][i], a, (float) (diffusionMs[i] * 0.001 * sr));
-                b = allpass (diffusers[1][i], b, (float) (diffusionMs[i] * 1.13 * 0.001 * sr));
+                a = allpass (diffusers[0][i], a, (float) (diffusionMs[i] * 0.001 * sr), v.diffusion);
+                b = allpass (diffusers[1][i], b, (float) (diffusionMs[i] * 1.13 * 0.001 * sr), v.diffusion);
             }
 
             lfo += juce::MathConstants<double>::twoPi * 0.37 / sr;
@@ -83,9 +91,9 @@ public:
             float sum = 0.0f;
             for (size_t i = 0; i < N; ++i)
             {
-                const float wobble = (float) (std::sin (lfo * (1.0 + 0.11 * (double) i) + (double) i) * 0.0009 * sr);
-                const float v = lines[i].read ((float) (lineMs[i] * 0.001 * sr) + wobble);
-                damp[i] += highCut * (v - damp[i]);
+                const float wobble = (float) (std::sin (lfo * (1.0 + 0.11 * (double) i) + (double) i) * v.wobble * sr);
+                const float x = lines[i].read ((float) (lineMs[i] * v.scale * 0.001 * sr) + wobble);
+                damp[i] += highCut * (x - damp[i]);
                 low[i] += lowCut * (damp[i] - low[i]);
                 out[i] = damp[i] - low[i];
                 sum += out[i];
@@ -143,12 +151,14 @@ private:
         }
     };
 
-    static float allpass (Line& line, float x, float delay)
+    struct Voicing { double scale, shortest, longest, preDelayMs; float diffusion; double wobble, bright; float gain; };
+
+    static float allpass (Line& line, float x, float delay, float amount)
     {
         const float old = line.read (delay);
-        const float v = x + old * 0.62f;
+        const float v = x + old * amount;
         line.push (v);
-        return old - v * 0.62f;
+        return old - v * amount;
     }
 
     static constexpr size_t N = 8;
