@@ -131,6 +131,8 @@ Solo, fone com fio e apps pesados fechados.
   ouvir a diferença entre os lados. **PING** cruza as repetições de um lado para o outro.
 - **MOD:** chave que balança o tempo, em qualquer um dos três, com o knob **DEPTH**.
 - Cada cena guarda esses ajustes, e todos aceitam MIDI Learn.
+- Cada tipo de delay guarda os próprios knobs e chaves: ao voltar para ele, está como você deixou.
+  O **TIME** é comum a todos, porque é o tempo da música (TAP).
 
 ## Trocar de preset ou cena
 

@@ -107,6 +107,12 @@ void CoroaAmpProcessor::runMidiAction (const juce::String& target, const Mapping
     if (target == "tuner")            { if (press) tuning = ! tuning.load(); return; }
     if (target == "mute")             { if (press) muted = ! muted.load(); return; }
 
+    if (target == "delayType")
+    {
+        if (press) selectDelayType ((juce::roundToInt (this->param ("delayType")) + 1) % 4);
+        return;
+    }
+
     auto* param = apvts.getParameter (target);
     if (param == nullptr)
         return;

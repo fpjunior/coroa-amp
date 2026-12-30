@@ -211,7 +211,7 @@ void DelayPanel::mouseDown (const juce::MouseEvent& e)
     {
         for (int i = 0; i < 4; ++i)
             if (typeArea (i).contains (p))
-                set ("delayType", (float) i);
+                processor.selectDelayType (i);
         if (choice ("delayType") == 2)
             for (int i = 0; i < 7; ++i)
             {

@@ -152,9 +152,51 @@ int CoroaAmpProcessor::getCurrentScene() const
     return juce::jlimit (0, numScenes - 1, (int) apvts.state.getProperty ("scene", 0));
 }
 
+namespace
+{
+// O que cada tipo de delay guarda. O TIME fica de fora: e o tempo da musica (TAP).
+const char* const delayMemoryIds[] = { "delayDiv", "delayFeedback", "delayMix", "delayTone", "delaySync",
+                                       "delayPing", "delayMod", "delayModDepth", "delayDivL", "delayDivR" };
+}
+
+void CoroaAmpProcessor::rememberDelaySettings()
+{
+    const int type = juce::roundToInt (param ("delayType"));
+    auto memory = apvts.state.getOrCreateChildWithName ("DELAYMEM", nullptr);
+    while (memory.getNumChildren() < 4)
+        memory.appendChild (juce::ValueTree ("TYPE"), nullptr);
+    auto entry = memory.getChild (type);
+    for (auto* id : delayMemoryIds)
+        entry.setProperty (id, param (id), nullptr);
+}
+
+void CoroaAmpProcessor::selectDelayType (int type)
+{
+    auto set = [this] (const char* id, float value)
+    {
+        if (auto* p = apvts.getParameter (id))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->convertTo0to1 (value));
+            p->endChangeGesture();
+        }
+    };
+    type = juce::jlimit (0, 3, type);
+    if (type == juce::roundToInt (param ("delayType")))
+        return;
+    rememberDelaySettings();
+    const auto entry = apvts.state.getChildWithName ("DELAYMEM").getChild (type);
+    const Switching change (*this); // a cauda do tipo anterior termina como estava
+    set ("delayType", (float) type);
+    for (auto* id : delayMemoryIds) // na primeira vez, os knobs ficam como estao
+        if (entry.hasProperty (id))
+            set (id, (float) entry.getProperty (id));
+}
+
 void CoroaAmpProcessor::applyScene (int index)
 {
     ensureScenes();
+    rememberDelaySettings();
     const Switching change (*this);
     const auto scene = apvts.state.getChildWithName ("SCENES").getChild (index);
     apvts.state.setProperty ("scene", index, nullptr);

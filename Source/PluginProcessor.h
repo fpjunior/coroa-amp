@@ -83,6 +83,9 @@ public:
     Order getOrder() const;
     void setOrder (const Order&);
 
+    // Troca o tipo do delay: cada tipo guarda os proprios ajustes.
+    void selectDelayType (int type);
+
     // Arquivos de IR em assets/local e na pasta IRs do usuario
     static juce::File irFolder();
     static juce::Array<juce::File> irFiles();
@@ -125,6 +128,7 @@ private:
     void processReverb (int num);
     void loadOrder();
     void upgradeModState (const juce::XmlElement&);
+    void rememberDelaySettings();
 
     struct MidiEvent { int kind = 0, channel = 1, number = 0, value = 0; }; // kind: CC, PC, nota
     struct Mapping { int kind = 0, channel = 1, number = 0, mode = 0; bool unsure = false; uint32_t learnedAt = 0; };
