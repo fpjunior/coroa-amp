@@ -27,7 +27,9 @@ private:
     void midiFile (bool saving);
     juce::String midiName (const juce::String& target) const;
     void layoutChain();
-    void dropBlock (int tile, int x);
+    void dropBlock (int tile);
+    void previewDrag (int tile);
+    CoroaAmpProcessor::Order orderForDrag (int tile) const;
     void moveBlock (int step);
     void stepPreset (int delta);
     void presetMenu();

@@ -89,7 +89,7 @@ struct ChainTile final : juce::Component
     juce::Image image;
     bool canToggle = true, on = true, selected = false;
     std::function<void()> onOpen, onToggle;
-    std::function<void (int)> onDrop; // arrastado e solto: centro em x no editor
+    std::function<void()> onGrab, onDrag, onDrop; // pegou, moveu, soltou
     bool dragging = false;
     int homeX = 0;
 
@@ -105,6 +105,8 @@ struct ChainTile final : juce::Component
         if (e.mods.isPopupMenu())
             return;
         dragging = false;
+        if (onGrab != nullptr)
+            onGrab(); // termina animacoes antes de anotar a posicao
         homeX = getX();
     }
 
@@ -118,6 +120,8 @@ struct ChainTile final : juce::Component
         // e.x e o ponto do clique ja sao relativos a posicao atual: a distancia e sempre a total
         const int limit = getParentWidth() - getWidth();
         setTopLeftPosition (juce::jlimit (0, juce::jmax (0, limit), homeX + e.getDistanceFromDragStartX()), getY());
+        if (onDrag != nullptr)
+            onDrag();
     }
 
     void mouseUp (const juce::MouseEvent& e) override
@@ -127,7 +131,7 @@ struct ChainTile final : juce::Component
         if (dragging)
         {
             dragging = false;
-            onDrop (getBounds().getCentreX());
+            onDrop();
         }
         else if (canToggle && onToggle != nullptr && juce::Rectangle<int> (box().getX(), box().getY(), 26, 26).contains (e.getMouseDownPosition()))
             onToggle();
@@ -273,6 +277,9 @@ struct CoroaAmpEditor::Impl
     std::unique_ptr<ReverbPanel> reverbPanel;
     std::array<ChainTile, 8> tiles; // indice = View
     std::array<juce::Rectangle<int>, 7> slots; // posicoes na tela, da esquerda para a direita
+    juce::ComponentAnimator animator;  // os blocos deslizam ao trocar de lugar
+    int dragTile = -1;                 // bloco sendo arrastado
+    CoroaAmpProcessor::Order dragOrder {}; // ordem que vai valer se soltar agora
     std::array<Card, CoroaAmpProcessor::numScenes> scenes;
     Card tapCard, tunerCard;
     juce::Array<juce::File> irFiles, shownIRs;
@@ -416,7 +423,11 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
         };
         t.getProperties().set ("midi", i == 0 ? "tuner" : onParams[i]);
         if (i > 0)
-            t.onDrop = [this, i] (int x) { dropBlock ((int) i, x); };
+        {
+            t.onGrab = [this] { impl->animator.cancelAllAnimations (true); };
+            t.onDrag = [this, i] { previewDrag ((int) i); };
+            t.onDrop = [this, i] { dropBlock ((int) i); };
+        }
         addAndMakeVisible (t);
         t.setVisible (i > 0); // o afinador nao faz parte da cadeia
     }
@@ -1007,27 +1018,50 @@ void CoroaAmpEditor::paintOverChildren (juce::Graphics& g)
 
 void CoroaAmpEditor::layoutChain()
 {
+    if (impl->dragTile >= 0) // durante o arraste quem posiciona e previewDrag
+        return;
     const auto views = chainViews (processor.getOrder());
     for (size_t i = 1; i < 8; ++i)
     {
         auto& tile = impl->tiles[(size_t) views[i]];
-        if (! tile.dragging)
+        if (! tile.dragging && ! impl->animator.isAnimating (&tile))
             tile.setBounds (impl->slots[i - 1]);
     }
 }
 
-// Solta um bloco na posicao x: amp e cab se movem juntos.
-void CoroaAmpEditor::dropBlock (int tile, int x)
+// Ordem se o bloco arrastado fosse solto onde esta. Amp e cab contam como um so.
+CoroaAmpProcessor::Order CoroaAmpEditor::orderForDrag (int tile) const
 {
     const int moved = blockOfView[tile];
     const auto order = processor.getOrder();
     const auto views = chainViews (order);
+    const float width = (float) impl->slots[0].getWidth();
+    float left = 1.0e6f, right = -1.0e6f;
+    for (size_t i = 1; i < 8; ++i)
+        if (blockOfView[views[i]] == moved)
+        {
+            // o par acompanha o bloco pego, na mesma distancia de antes
+            const auto& t = impl->tiles[(size_t) tile];
+            int home = 0, grabbed = 0;
+            for (size_t j = 1; j < 8; ++j)
+            {
+                if (views[j] == views[i]) home = impl->slots[j - 1].getX();
+                if (views[j] == tile)     grabbed = impl->slots[j - 1].getX();
+            }
+            left = juce::jmin (left, (float) (t.getX() + home - grabbed));
+            right = juce::jmax (right, (float) (t.getX() + home - grabbed) + width);
+        }
+
     std::vector<int> blocks;
     int position = 0;
+    bool wasBefore = true; // o outro bloco estava antes do arrastado?
     for (int block : order)
     {
         if (block == moved)
+        {
+            wasBefore = false;
             continue;
+        }
         float centre = 0.0f;
         int count = 0;
         for (size_t i = 1; i < 8; ++i)
@@ -1036,15 +1070,76 @@ void CoroaAmpEditor::dropBlock (int tile, int x)
                 centre += (float) impl->slots[i - 1].getCentreX();
                 ++count;
             }
-        if ((float) x > centre / (float) count)
+        centre /= (float) count;
+        // troca quando o arrastado cobre pouco mais da metade do vizinho
+        if (wasBefore ? left + 0.4f * width > centre : right - 0.4f * width > centre)
             ++position;
         blocks.push_back (block);
     }
     blocks.insert (blocks.begin() + position, moved);
     CoroaAmpProcessor::Order next {};
     std::copy (blocks.begin(), blocks.end(), next.begin());
+    return next;
+}
+
+// Enquanto arrasta, os outros blocos ja abrem espaco.
+void CoroaAmpEditor::previewDrag (int tile)
+{
+    { // o par do amp/cab tambem nao pode sair da tela
+        const auto views = chainViews (processor.getOrder());
+        int home = 0, lowest = 0, highest = 0;
+        for (size_t i = 1; i < 8; ++i)
+            if (views[i] == tile)
+                home = impl->slots[i - 1].getX();
+        for (size_t i = 1; i < 8; ++i)
+            if (blockOfView[views[i]] == blockOfView[tile])
+            {
+                lowest = juce::jmin (lowest, impl->slots[i - 1].getX() - home);
+                highest = juce::jmax (highest, impl->slots[i - 1].getX() - home);
+            }
+        auto& t = impl->tiles[(size_t) tile];
+        t.setTopLeftPosition (juce::jlimit (-lowest, getWidth() - t.getWidth() - highest, t.getX()), t.getY());
+    }
+
+    const auto next = orderForDrag (tile);
+    const bool changed = impl->dragTile < 0 || next != impl->dragOrder;
+    impl->dragTile = tile;
+    impl->dragOrder = next;
+
+    const auto current = chainViews (processor.getOrder());
+    const auto preview = chainViews (next);
+    const auto& grabbed = impl->tiles[(size_t) tile];
+    int grabbedSlot = 0;
+    for (size_t i = 1; i < 8; ++i)
+        if (current[i] == tile)
+            grabbedSlot = impl->slots[i - 1].getX();
+
+    for (size_t i = 1; i < 8; ++i)
+    {
+        if (current[i] != tile && blockOfView[current[i]] == blockOfView[tile]) // o par do amp/cab
+        {
+            auto& partner = impl->tiles[(size_t) current[i]];
+            partner.setTopLeftPosition (grabbed.getX() + impl->slots[i - 1].getX() - grabbedSlot, grabbed.getY());
+            partner.toFront (false);
+        }
+        const int view = preview[i];
+        if (changed && blockOfView[view] != blockOfView[tile])
+            impl->animator.animateComponent (&impl->tiles[(size_t) view], impl->slots[i - 1], 1.0f, 140, false, 1.0, 0.0);
+    }
+    if (changed)
+        repaint (chainArea); // mostra o lugar onde vai cair
+}
+
+void CoroaAmpEditor::dropBlock (int tile)
+{
+    const auto next = orderForDrag (tile);
+    impl->dragTile = -1;
     processor.setOrder (next);
+    const auto views = chainViews (next);
+    for (size_t i = 1; i < 8; ++i) // encaixa deslizando
+        impl->animator.animateComponent (&impl->tiles[(size_t) views[i]], impl->slots[i - 1], 1.0f, 140, false, 1.0, 0.0);
     refresh();
+    repaint (chainArea);
 }
 
 // Setas: troca o bloco aberto com o vizinho.
@@ -1108,6 +1203,19 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     }
     g.drawEllipse ((float) impl->slots[0].getX() - 46.0f, (float) y - 10.0f, 20.0f, 20.0f, 1.6f);
     g.drawEllipse ((float) impl->slots[6].getRight() + 26.0f, (float) y - 10.0f, 20.0f, 20.0f, 1.6f);
+    if (impl->dragTile >= 0)
+    {
+        const auto views = chainViews (impl->dragOrder);
+        for (size_t k = 1; k < 8; ++k)
+            if (blockOfView[views[k]] == blockOfView[impl->dragTile])
+            {
+                const auto spot = impl->slots[k - 1].withTrimmedBottom (34).reduced (3).toFloat();
+                g.setColour (gold.withAlpha (0.14f));
+                g.fillRoundedRectangle (spot, 9.0f);
+                g.setColour (gold);
+                g.drawRoundedRectangle (spot, 9.0f, 2.0f);
+            }
+    }
 
     const char* titles[][2] = { { "AFINADOR", "Cromatico" }, { "PEDAL", "Coroa Comp" }, { "PEDAL", "Coroa Drive" }, { "AMPLIFICADOR", "Coroa Amp" },
                                 { "CAIXA", "Coroa 2x12" }, { "PEDAL", "Coroa Mod" }, { "PEDAL", "Coroa Delay" }, { "PEDAL", "Coroa Verb" } };
