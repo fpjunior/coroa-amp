@@ -115,7 +115,9 @@ struct ChainTile final : juce::Component
         if (! dragging)
             toFront (false);
         dragging = true;
-        setTopLeftPosition (getX() + e.x - e.getMouseDownX(), getY()); // segue o mouse
+        // e.x e o ponto do clique ja sao relativos a posicao atual: a distancia e sempre a total
+        const int limit = getParentWidth() - getWidth();
+        setTopLeftPosition (juce::jlimit (0, juce::jmax (0, limit), homeX + e.getDistanceFromDragStartX()), getY());
     }
 
     void mouseUp (const juce::MouseEvent& e) override
