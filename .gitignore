@@ -2,3 +2,4 @@ build/
 .DS_Store
 *.user
 assets/local/
+android/_gen/

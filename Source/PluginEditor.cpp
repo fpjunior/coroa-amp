@@ -309,6 +309,44 @@ std::array<int, 8> chainViews (const CoroaAmpProcessor::Order& order)
 }
 }
 
+namespace
+{
+// O Android nao filtra por extensoes que ele nao conhece (.nam): mostra tudo.
+juce::String anyOnAndroid (const char* pattern)
+{
+   #if JUCE_ANDROID
+    juce::ignoreUnused (pattern);
+    return "*";
+   #else
+    return pattern;
+   #endif
+}
+
+// O Android devolve um endereco (content://), nao um arquivo: copia para a pasta do app.
+juce::File pickedFile (const juce::FileChooser& chooser, const juce::File& folder)
+{
+   #if JUCE_ANDROID
+    const auto url = chooser.getURLResult();
+    if (url.isEmpty())
+        return {};
+    auto name = url.getFileName();
+    if (const auto document = juce::AndroidDocument::fromDocument (url))
+        name = document.getInfo().getName();
+    auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress));
+    if (in == nullptr || name.isEmpty())
+        return {};
+    folder.createDirectory();
+    const auto target = folder.getChildFile (juce::File::createLegalFileName (name));
+    juce::MemoryBlock data;
+    in->readIntoMemoryBlock (data);
+    return target.replaceWithData (data.getData(), data.getSize()) ? target : juce::File();
+   #else
+    juce::ignoreUnused (folder);
+    return chooser.getResult();
+   #endif
+}
+}
+
 CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     : AudioProcessorEditor (&p), processor (p), impl (std::make_unique<Impl>())
 {
@@ -367,7 +405,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     impl->cabBox.onChange = [this] { chooseCab(); };
     impl->mute.getProperties().set ("midi", "mute");
     impl->tapButton.getProperties().set ("midi", "tap");
-    impl->rightClick.onClick = [this] (const juce::MouseEvent& e) { midiMenu (e); };
+    impl->rightClick.onClick = [this] (const juce::MouseEvent& e) { midiMenu (e.eventComponent, e.position); };
     addMouseListener (&impl->rightClick, true); // botao direito em qualquer controle
     addAndMakeVisible (impl->cabBox);
 
@@ -485,7 +523,11 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     setResizeLimits (1040, 720, 1600, 1080);
     setSize (1180, 800);
     showView (View::amp);
+   #if JUCE_ANDROID
+    startTimerHz (12); // menos redesenho, sobra processador para o som
+   #else
     startTimerHz (20);
+   #endif
 }
 
 CoroaAmpEditor::~CoroaAmpEditor()
@@ -687,13 +729,21 @@ void CoroaAmpEditor::chooseCab()
 }
 
 // Menu do botao direito: aprender ou remover o MIDI de um controle.
-void CoroaAmpEditor::midiMenu (const juce::MouseEvent& e)
+void CoroaAmpEditor::openMidiMenuAt (juce::Point<int> point)
+{
+    auto* c = getComponentAt (point);
+    if (c == nullptr)
+        c = this;
+    midiMenu (c, c->getLocalPoint (this, point.toFloat()));
+}
+
+void CoroaAmpEditor::midiMenu (juce::Component* clicked, juce::Point<float> position)
 {
     juce::String target;
-    for (auto* c = e.eventComponent; c != nullptr && c != this && target.isEmpty(); c = c->getParentComponent())
+    for (auto* c = clicked; c != nullptr && c != this && target.isEmpty(); c = c->getParentComponent())
     {
         if (auto* painted = dynamic_cast<MidiTargets*> (c))
-            target = painted->midiTargetAt (c->getLocalPoint (e.eventComponent, e.position));
+            target = painted->midiTargetAt (c->getLocalPoint (clicked, position));
         if (target.isEmpty())
             target = c->getProperties()["midi"].toString();
     }
@@ -782,23 +832,38 @@ void CoroaAmpEditor::midiFile (bool saving)
     const auto folder = CoroaAmpProcessor::midiFolder();
     folder.createDirectory();
     impl->chooser = std::make_unique<juce::FileChooser> (saving ? "Salvar mapeamento MIDI" : "Abrir mapeamento MIDI",
-        saving ? folder.getChildFile ("Meu controlador.coroamidi") : folder, "*.coroamidi");
+        saving ? folder.getChildFile ("Meu controlador.coroamidi") : folder, anyOnAndroid ("*.coroamidi"));
     const int chooserFlags = juce::FileBrowserComponent::canSelectFiles
                     | (saving ? juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting
                               : juce::FileBrowserComponent::openMode);
     impl->chooser->launchAsync (chooserFlags,
-        [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), saving] (const juce::FileChooser& fc)
+        [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), saving, folder] (const juce::FileChooser& fc)
         {
-            auto file = fc.getResult();
-            if (safe == nullptr || file == juce::File())
+            if (safe == nullptr)
                 return;
             if (saving)
             {
-                if (! safe->processor.exportMidiMap (file.withFileExtension ("coroamidi")))
+               #if JUCE_ANDROID
+                const auto url = fc.getURLResult();
+                if (url.isEmpty())
+                    return;
+                const auto temp = folder.getChildFile ("exportado.coroamidi");
+                auto stream = url.createOutputStream();
+                if (! safe->processor.exportMidiMap (temp) || stream == nullptr
+                    || ! stream->writeText (temp.loadFileAsString(), false, false, nullptr))
                     safe->showError (juce::Result::fail ("Nao consegui salvar o arquivo."));
+               #else
+                const auto file = fc.getResult();
+                if (file != juce::File() && ! safe->processor.exportMidiMap (file.withFileExtension ("coroamidi")))
+                    safe->showError (juce::Result::fail ("Nao consegui salvar o arquivo."));
+               #endif
             }
-            else if (! safe->processor.importMidiMap (file))
-                safe->showError (juce::Result::fail ("Esse arquivo nao e um mapeamento MIDI do Coroa Amp."));
+            else
+            {
+                const auto file = pickedFile (fc, folder);
+                if (file != juce::File() && ! safe->processor.importMidiMap (file))
+                    safe->showError (juce::Result::fail ("Esse arquivo nao e um mapeamento MIDI do Coroa Amp."));
+            }
             safe->refresh();
         });
 }
@@ -824,11 +889,13 @@ void CoroaAmpEditor::showError (const juce::Result& result)
 void CoroaAmpEditor::chooseFile (bool capture)
 {
     impl->chooser = std::make_unique<juce::FileChooser> (capture ? "Escolha a captura NAM" : "Escolha o IR da caixa",
-        capture ? processor.getCaptureFile() : processor.getCabIRFile(), capture ? "*.nam" : "*.wav;*.aif;*.aiff");
+        capture ? processor.getCaptureFile() : processor.getCabIRFile(),
+        anyOnAndroid (capture ? "*.nam" : "*.wav;*.aif;*.aiff"));
     impl->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), capture] (const juce::FileChooser& fc)
         {
-            const auto file = fc.getResult();
+            const auto file = pickedFile (fc, capture ? CoroaAmpProcessor::presetFolder().getSiblingFile ("Capturas")
+                                                      : CoroaAmpProcessor::irFolder());
             if (safe == nullptr || file == juce::File())
                 return;
             safe->showError (capture ? safe->processor.loadCapture (file) : safe->processor.loadCabIR (file));

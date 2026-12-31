@@ -85,6 +85,8 @@ public:
 
     // Troca o tipo do delay: cada tipo guarda os proprios ajustes.
     void selectDelayType (int type);
+    std::atomic<bool> economy { false };      // menos processamento (tablets fracos)
+    std::atomic<bool> outputEnabled { true }; // o app do tablet comeca mudo
     void selectReverbType (int type);
     void selectDriveType (int type);
 
@@ -167,6 +169,8 @@ private:
     juce::dsp::Convolution cab;
     std::atomic<bool> userIR { false };
 
+    juce::dsp::Oversampling<float> oversamplingLite { 1, 1, // modo economico: 2x
+        juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR };
     juce::dsp::Oversampling<float> oversampling { 1, 2, // mono, 4x
         juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true };
     juce::dsp::IIR::Filter<float> drivePre, drivePost, driveTone, ampTight, ampTone, dcBlock;

@@ -6,6 +6,7 @@
 class CoroaAmpEditor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
+    void openMidiMenuAt (juce::Point<int>); // app do tablet: mapear tocando na tela
     enum class View { tuner, comp, drive, amp, cab, mod, delay, reverb };
 
     explicit CoroaAmpEditor (CoroaAmpProcessor&);
@@ -22,7 +23,7 @@ private:
     void refresh();
     void chooseFile (bool capture);
     void chooseCab();
-    void midiMenu (const juce::MouseEvent&);
+    void midiMenu (juce::Component*, juce::Point<float>);
     void midiMapMenu();
     void midiFile (bool saving);
     juce::String midiName (const juce::String& target) const;

@@ -550,6 +550,8 @@ void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     oversampling.initProcessing ((size_t) maxBlockSize);
     oversampling.reset();
+    oversamplingLite.initProcessing ((size_t) maxBlockSize);
+    oversamplingLite.reset();
     setLatencySamples (juce::roundToInt (oversampling.getLatencyInSamples()));
 
     // Todos os filtros recebem coeficientes antes do reset (define a ordem do estado)
@@ -687,7 +689,7 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         processChunk (buffer, start, juce::jmin (maxBlockSize, total - start));
 
     // mute (e afinador): rampa curta para nao estalar
-    const float target = muted.load() || tuning.load() ? 0.0f : 1.0f;
+    const float target = muted.load() || tuning.load() || ! outputEnabled.load() ? 0.0f : 1.0f;
     const float end = muteGain + juce::jlimit (-0.25f, 0.25f, target - muteGain);
     buffer.applyGainRamp (0, total, muteGain, end);
     muteGain = end;
@@ -761,28 +763,40 @@ void CoroaAmpProcessor::makeStereo (int num)
     stereo = true;
 }
 
-// Drive com oversampling 4x (pedal mono).
+// Drive com oversampling 4x, ou 2x no modo economico (pedal mono).
 void CoroaAmpProcessor::processDrive (int num)
 {
     makeMono (num);
     auto* x = work.getWritePointer (0);
     const bool driveOn = param ("driveOn") > 0.5f;
     driveAmount.setTargetValue (driveOn ? param ("drive") / 100.0f : 0.0f);
+    const bool lite = economy.load();
+    const int factor = lite ? 2 : 4;
+    auto& sampler = lite ? oversamplingLite : oversampling;
+    if (lite && driveAmount.getTargetValue() == 0.0f && ! driveAmount.isSmoothing())
+    {
+        levelGain.setTargetValue (juce::Decibels::decibelsToGain (driveOn ? param ("driveLevel") : 0.0f));
+        for (int i = 0; i < num; ++i)
+            x[i] *= levelGain.getNextValue();
+        return; // drive desligado: nem passa pelo oversampling
+    }
     *driveTone.coefficients = juce::dsp::IIR::ArrayCoefficients<float>::makeLowPass (
-        currentSampleRate * 4.0, (float) (1500.0 * std::pow (10.0, param ("driveTone") / 100.0)));
+        currentSampleRate * factor, (float) (1500.0 * std::pow (10.0, param ("driveTone") / 100.0)));
     const int type = juce::roundToInt (param ("driveType"));
     enum { overdrive, boost, distortion, fuzz };
     constexpr float lowCutHz[] = { 140.0f, 90.0f, 220.0f, 45.0f };
     *drivePre.coefficients = juce::dsp::IIR::ArrayCoefficients<float>::makeFirstOrderHighPass (
-        currentSampleRate * 4.0, lowCutHz[type]);
+        currentSampleRate * factor, lowCutHz[type]);
+    *drivePost.coefficients = juce::dsp::IIR::ArrayCoefficients<float>::makeFirstOrderHighPass (
+        currentSampleRate * factor, 25.0f);
     float* channels[] = { x };
     juce::dsp::AudioBlock<float> block (channels, 1, (size_t) num);
-    auto up = oversampling.processSamplesUp (block);
+    auto up = sampler.processSamplesUp (block);
     auto* u = up.getChannelPointer (0);
     float amount = driveAmount.getCurrentValue();
     for (size_t i = 0; i < up.getNumSamples(); ++i)
     {
-        if (i % 4 == 0)
+        if (i % (size_t) factor == 0)
             amount = driveAmount.getNextValue();
         const float clean = u[i];
         const float tight = drivePre.processSample (clean);
@@ -808,7 +822,7 @@ void CoroaAmpProcessor::processDrive (int num)
         const float blend = juce::jmin (1.0f, amount * 6.0f); // drive 0 = limpo
         u[i] = clean + (shaped - clean) * blend;
     }
-    oversampling.processSamplesDown (block);
+    sampler.processSamplesDown (block);
 
     levelGain.setTargetValue (juce::Decibels::decibelsToGain (driveOn ? param ("driveLevel") : 0.0f));
     for (int i = 0; i < num; ++i)
