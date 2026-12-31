@@ -50,7 +50,7 @@ paths = "".join(f'<MODULEPATH id="{m}" path="{juce / "modules"}"/>' for m in mod
               defines="COROA_WITH_NAM=1&#10;NAM_SAMPLE_FLOAT=1&#10;NAM_ENABLE_A2_FAST=1&#10;JUCE_WEB_BROWSER=0&#10;JUCE_USE_CURL=0">
   <MAINGROUP id="main" name="Coroa Amp">{"".join(files)}</MAINGROUP>
   <MODULES>{"".join(f'<MODULE id="{m}" showAllCode="1"/>' for m in modules)}</MODULES>
-  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1" JUCE_USE_ANDROID_OBOE="1" JUCE_USE_ANDROID_OBOE_STABILIZED_CALLBACK="1"/>
+  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1" JUCE_USE_ANDROID_OBOE="1"/>
   <EXPORTFORMATS>
     <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="24" androidTargetSDK="34"
                    microphonePermissionNeeded="1" androidBluetoothNeeded="1" androidBluetoothScanNeeded="1"

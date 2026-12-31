@@ -169,9 +169,12 @@ private:
                 int samples = device->getInputLatencyInSamples() + device->getOutputLatencyInSamples();
                 if (samples <= 0)
                     samples = 2 * device->getCurrentBufferSizeSamples();
-                text << "  " << juce::roundToInt (samples * 1000.0 / rate) << " ms";
+                // a medida do Android oscila: mostra a media
+                const double ms = samples * 1000.0 / rate;
+                latencyMs = latencyMs > 0 ? latencyMs + 0.15 * (ms - latencyMs) : ms;
+                text << "  " << juce::roundToInt (latencyMs) << " ms";
             }
-            text << "  CPU " << juce::roundToInt (devices.getCpuUsage() * 100.0) << "%";
+            text << "  bloco " << device->getCurrentBufferSizeSamples() << "  CPU " << juce::roundToInt (devices.getCpuUsage() * 100.0) << "%";
             const int total = juce::jmax (0, device->getXRunCount());
             xruns.add (total);
             if (xruns.size() > 11) // o relogio bate duas vezes por segundo
@@ -197,4 +200,5 @@ private:
     std::unique_ptr<juce::AudioDeviceSelectorComponent> selector;
     bool soundOn = false;
     juce::Array<int> xruns;
+    double latencyMs = 0;
 };
