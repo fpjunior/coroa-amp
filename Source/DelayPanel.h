@@ -17,7 +17,8 @@ private:
     juce::Rectangle<float> pedalBounds() const;
     juce::Rectangle<float> onPedal (float x, float y, float w, float h) const;
     juce::Rectangle<float> typeArea (int type) const;
-    juce::Rectangle<float> figureArea (int side, int figure) const; // side: 0 = L, 1 = R
+    juce::Rectangle<float> figureArea (int side, int figure) const; // row: 0 = L, 1 = R, 2 = centro
+    juce::Rectangle<float> headsArea (int heads) const;            // 0 = duas, 1 = tres
     int choice (const char* id) const;
     bool isOn (const char* id) const;
     void set (const char* id, float value);

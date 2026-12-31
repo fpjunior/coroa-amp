@@ -162,3 +162,6 @@ das duas se repete no tempo da figura mais longa. Com **PING**, o desenho troca 
 - **FUZZ:** ganho extremo, assimétrico, com os graves abertos.
 
 Cada tipo guarda os próprios knobs.
+
+Com **3X** entra uma terceira cabeça no centro (linha **C**): o triplo estéreo, com uma nota
+na esquerda, uma no meio e uma na direita.

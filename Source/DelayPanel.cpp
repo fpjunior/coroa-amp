@@ -51,9 +51,17 @@ juce::Rectangle<float> DelayPanel::typeArea (int type) const
     return onPedal (90.0f + 198.0f * (float) type, 34, 186, 52);
 }
 
+// linhas na tela, de cima para baixo: L, C, R (sem a C com duas cabecas)
 juce::Rectangle<float> DelayPanel::figureArea (int side, int figure) const
 {
-    return onPedal (160.0f + 102.0f * (float) figure, 450.0f + 52.0f * (float) side, 94, 44);
+    const bool triple = isOn ("delayTriple");
+    const float y = triple ? (side == 0 ? 438.0f : side == 2 ? 478.0f : 518.0f) : 450.0f + 52.0f * (float) side;
+    return onPedal (160.0f + 102.0f * (float) figure, y, 94, triple ? 36.0f : 44.0f);
+}
+
+juce::Rectangle<float> DelayPanel::headsArea (int heads) const
+{
+    return onPedal (876, 450.0f + 52.0f * (float) heads, 58, 44);
 }
 
 void DelayPanel::resized()
@@ -131,14 +139,20 @@ void DelayPanel::paint (juce::Graphics& g)
     text ("DEPTH", onPedal (670, 418, 120, 24), 22, cream.withAlpha (mod ? 1.0f : 0.45f));
 
     if (multi)
-        for (int side = 0; side < 2; ++side)
+    {
+        const bool triple = isOn ("delayTriple");
+        const char* const ids[] = { "delayDivL", "delayDivR", "delayDivC" };
+        const char* const names[] = { "L", "R", "C" };
+        for (int side = 0; side < (triple ? 3 : 2); ++side)
         {
-            const char* id = side == 0 ? "delayDivL" : "delayDivR";
-            const float y = 450.0f + 52.0f * (float) side;
-            text (side == 0 ? "L" : "R", onPedal (96, y, 56, 44), 32, blue);
+            const auto first = figureArea (side, 0);
+            text (names[side], first.withX (onPedal (96, 0, 1, 1).getX()).withWidth (56 * s), 32, blue);
             for (int i = 0; i < 7; ++i)
-                button (figureArea (side, i), figures[i], i == choice (id), 24);
+                button (figureArea (side, i), figures[i], i == choice (ids[side]), 24);
         }
+        button (headsArea (0), "2X", ! triple, 24); // quantas cabecas
+        button (headsArea (1), "3X", triple, 24);
+    }
 
     text ("COROA DELAY", onPedal (240, 558, 480, 50), 44, cream);
 
@@ -189,11 +203,15 @@ juce::String DelayPanel::midiTargetAt (juce::Point<float> p) const
     for (int i = 0; i < 4; ++i)
         if (typeArea (i).contains (p)) return "delayType";
     if (choice ("delayType") == 2)
+    {
+        if (headsArea (0).contains (p) || headsArea (1).contains (p)) return "delayTriple";
         for (int i = 0; i < 7; ++i)
         {
             if (figureArea (0, i).contains (p)) return "delayDivL";
             if (figureArea (1, i).contains (p)) return "delayDivR";
+            if (isOn ("delayTriple") && figureArea (2, i).contains (p)) return "delayDivC";
         }
+    }
     return {};
 }
 
@@ -213,11 +231,17 @@ void DelayPanel::mouseDown (const juce::MouseEvent& e)
             if (typeArea (i).contains (p))
                 processor.selectDelayType (i);
         if (choice ("delayType") == 2)
+        {
+            for (int heads = 0; heads < 2; ++heads)
+                if (headsArea (heads).contains (p))
+                    set ("delayTriple", (float) heads);
             for (int i = 0; i < 7; ++i)
             {
                 if (figureArea (0, i).contains (p)) set ("delayDivL", (float) i);
                 if (figureArea (1, i).contains (p)) set ("delayDivR", (float) i);
+                if (isOn ("delayTriple") && figureArea (2, i).contains (p)) set ("delayDivC", (float) i);
             }
+        }
     }
     repaint();
 }

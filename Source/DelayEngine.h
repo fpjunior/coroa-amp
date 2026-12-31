@@ -11,9 +11,9 @@ public:
     struct Settings
     {
         int type = digital;
-        bool mod = false, ping = false;
+        bool mod = false, ping = false, triple = false; // triple = 3 cabecas
         float depth = 0.5f, tone = 0.6f, feedback = 0.38f, level = 0.0f; // 0..1
-        float timeL = 18000.0f, timeR = 18000.0f;                        // amostras
+        float timeL = 18000.0f, timeR = 18000.0f, timeC = 12000.0f;      // amostras
     };
 
     void prepare (double sampleRate, int maxBlock)
@@ -23,6 +23,7 @@ public:
         line.prepare ({ sr, (juce::uint32) maxBlock, 2 });
         timeL.reset (sr, 0.25);
         timeR.reset (sr, 0.25);
+        timeC.reset (sr, 0.25);
         level.reset (sr, 0.02);
         feed.reset (sr, 0.015);
         clear();
@@ -54,11 +55,13 @@ public:
         {
             timeL.setCurrentAndTargetValue (s.timeL);
             timeR.setCurrentAndTargetValue (s.timeR);
+            timeC.setCurrentAndTargetValue (s.timeC);
             feed.setCurrentAndTargetValue (fed ? 1.0f : 0.0f);
             fresh = false;
         }
         timeL.setTargetValue (s.timeL);
         timeR.setTargetValue (s.timeR);
+        timeC.setTargetValue (s.timeC);
         level.setTargetValue (s.level);
         feed.setTargetValue (fed ? 1.0f : 0.0f);
 
@@ -78,7 +81,7 @@ public:
 
         for (int i = 0; i < num; ++i)
         {
-            const float tl = timeL.getNextValue(), tr = timeR.getNextValue();
+            const float tl = timeL.getNextValue(), tr = timeR.getNextValue(), tc = timeC.getNextValue();
             spin += wobbleHz / sr;
             spin -= std::floor (spin);
             const float moveL = wobble * (float) std::sin (twoPi * spin);
@@ -107,14 +110,16 @@ public:
             {
                 // duas cabecas na MESMA fita: cada uma toca a sua nota, num lado;
                 // so a mais longa realimenta, entao o desenho ritmico se repete limpo
-                const float longest = juce::jmax (tl, tr);
+                const float longest = s.triple ? juce::jmax (tl, tr, tc) : juce::jmax (tl, tr);
                 const float a0 = line.popSample (0, tl + moveL, false), b0 = line.popSample (0, tr + moveL, false);
                 const float a1 = line.popSample (1, tl + moveL, false), b1 = line.popSample (1, tr + moveL, false);
+                // terceira cabeca, no meio
+                const float centre = s.triple ? 0.9f * (line.popSample (0, tc + moveL, false) + line.popSample (1, tc + moveL, false)) : 0.0f;
                 again0 = line.popSample (0, longest + moveL, true);
                 again1 = line.popSample (1, longest + moveL, true);
                 // PING: a cada volta o desenho troca de lado
-                wetL = 1.3f * (a0 + b1);
-                wetR = 1.3f * (b0 + a1);
+                wetL = 1.3f * (a0 + b1) + centre;
+                wetR = 1.3f * (b0 + a1) + centre;
             }
             else
             {
@@ -163,7 +168,7 @@ public:
 
 private:
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> line;
-    juce::SmoothedValue<float> timeL, timeR, level, feed;
+    juce::SmoothedValue<float> timeL, timeR, timeC, level, feed;
     std::array<float, 2> damp {}, toneState {}, high {};
     double sr = 48000.0, phase = 0.0, spin = 0.0;
     bool fresh = true;

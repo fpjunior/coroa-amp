@@ -10,7 +10,7 @@ namespace
 // Parametros que cada cena guarda (o tempo do delay e global).
 const char* const sceneIds[] = { "inputGain", "drive", "driveTone", "driveLevel", "driveType", "ampGain", "bass", "mid",
     "treble", "presence", "delayMix", "delayFeedback", "delayTone", "delaySync", "delayDiv", "delayPing", "delayType",
-    "delayMod", "delayModDepth", "delayDivL", "delayDivR",
+    "delayMod", "delayModDepth", "delayDivL", "delayDivR", "delayDivC", "delayTriple",
     "reverbMix", "reverbSize", "reverbTone", "outputGain", "driveOn", "delayOn", "reverbOn", "cabOn", "ampOn", "cabMix",
     "reverbType", "reverbShimmer", "reverbPreDelay", "reverbDuck", "ampModel", "cut",
     "reverbSwell", "swellTime",
@@ -156,7 +156,8 @@ namespace
 {
 // O que cada tipo guarda. O TIME do delay fica de fora: e o tempo da musica (TAP).
 const juce::StringArray delayMemoryIds { "delayDiv", "delayFeedback", "delayMix", "delayTone", "delaySync",
-                                         "delayPing", "delayMod", "delayModDepth", "delayDivL", "delayDivR" };
+                                         "delayPing", "delayMod", "delayModDepth", "delayDivL", "delayDivR",
+                                         "delayDivC", "delayTriple" };
 const juce::StringArray reverbMemoryIds { "reverbMix", "reverbSize", "reverbTone", "reverbShimmer",
                                           "reverbPreDelay", "reverbDuck" };
 const juce::StringArray driveMemoryIds { "drive", "driveTone", "driveLevel" };
@@ -468,6 +469,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
         juce::ParameterID { "delayDivL", 1 }, "Delay Left", figures, 3));
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { "delayDivR", 1 }, "Delay Right", figures, 4));
+    params.push_back (std::make_unique<juce::AudioParameterChoice> ( // terceira cabeca (centro)
+        juce::ParameterID { "delayDivC", 1 }, "Delay Center", figures, 2));
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "delayTriple", 1 }, "Delay 3 Heads", false));
     auto knob = [&params] (const char* id, const char* name, float low, float high, float initial)
     {
         params.push_back (std::make_unique<juce::AudioParameterFloat> (
@@ -911,6 +916,8 @@ void CoroaAmpProcessor::processDelay (int num, bool stereoOut)
         d.level = param ("delayOn") > 0.5f ? param ("delayMix") / 100.0f * 0.8f : 0.0f;
         d.timeL = samplesFor ("delayDivL");
         d.timeR = samplesFor ("delayDivR");
+        d.timeC = samplesFor ("delayDivC");
+        d.triple = param ("delayTriple") > 0.5f;
     }
     timeInput.setSize (2, maxBlockSize, false, false, true);
     for (int c = 0; c < 2; ++c)
