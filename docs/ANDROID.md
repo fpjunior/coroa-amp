@@ -24,6 +24,8 @@ App para tablet (Android 7.0 ou mais novo, 32 ou 64 bits). É só o app, sem VST
   dos últimos 5 segundos; abre dispositivo, taxa e tamanho do bloco. Bloco menor = menos atraso; se estalar, aumente.
 - **MIDI BLUETOOTH:** parear o controlador. Controladores USB entram sozinhos.
 - **MAPEAR MIDI:** toque nele e depois no controle que quer ligar ao pedal.
+- **TESTE LIMPO:** passa a guitarra direto, sem amp nem efeitos. Serve para descobrir se um estalo vem
+  do processamento ou do áudio do aparelho.
 - **MODO ECONOMICO:** drive com metade do processamento. Ligue se o som estiver falhando.
 
 ## Limites

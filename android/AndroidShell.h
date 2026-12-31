@@ -16,7 +16,7 @@ public:
         jassert (editor != nullptr);
         editor->setResizable (false, false); // sem a alca de redimensionar no tablet
         addAndMakeVisible (*editor);
-        for (auto* b : { &sound, &audio, &bluetooth, &mapping, &economy, &close })
+        for (auto* b : { &sound, &audio, &bluetooth, &mapping, &economy, &clean, &close })
         {
             b->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff1c2b20));
             b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff8a6d28));
@@ -39,6 +39,8 @@ public:
             if (auto* e = dynamic_cast<CoroaAmpEditor*> (editor.get()))
                 e->openMidiMenuAt (e->getLocalPoint (&catcher, point));
         };
+        clean.setClickingTogglesState (true);
+        clean.onClick = [this] { processor.cleanTest = clean.getToggleState(); };
         addChildComponent (catcher);
         setSound (false); // comeca mudo: microfone + alto-falante do tablet = microfonia
         startTimer (500);
@@ -74,9 +76,9 @@ public:
                                    .translated (((float) area.getWidth() - scale * (float) width) * 0.5f,
                                                 ((float) area.getHeight() - scale * (float) (800 + barHeight)) * 0.5f);
 
-        juce::Component* const bar[] = { &sound, &audio, &bluetooth, &mapping, &economy };
-        const int w = (width - 16) / 5;
-        for (int i = 0; i < 5; ++i)
+        juce::Component* const bar[] = { &sound, &audio, &bluetooth, &mapping, &economy, &clean };
+        const int w = (width - 16) / 6;
+        for (int i = 0; i < 6; ++i)
         {
             bar[i]->setBounds (8 + i * w, 6, w - 8, barHeight - 10);
             bar[i]->setTransform (transform);
@@ -115,7 +117,7 @@ private:
     {
         soundOn = on;
         processor.outputEnabled = on;
-        sound.setButtonText (on ? "SOM LIGADO" : "LIGAR SOM (use fone ou interface)");
+        sound.setButtonText (on ? "SOM LIGADO" : "LIGAR SOM (use fone)");
         sound.setToggleState (on, juce::dontSendNotification);
     }
 
@@ -194,7 +196,7 @@ private:
     juce::AudioDeviceManager& devices;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
     juce::TextButton sound, audio { "AUDIO" }, bluetooth { "MIDI BLUETOOTH" }, mapping { "MAPEAR MIDI" },
-        economy { "MODO ECONOMICO" }, close { "FECHAR" };
+        economy { "MODO ECONOMICO" }, clean { "TESTE LIMPO" }, close { "FECHAR" };
     Catcher catcher;
     Backdrop backdrop;
     std::unique_ptr<juce::AudioDeviceSelectorComponent> selector;

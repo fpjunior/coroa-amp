@@ -679,6 +679,17 @@ bool CoroaAmpProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
 
 void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
+    if (cleanTest.load()) // nada de amp nem efeitos: se estalar aqui, o problema e o audio do aparelho
+    {
+        const int total = buffer.getNumSamples();
+        if (buffer.getNumChannels() > 1) // a guitarra pode estar em qualquer um dos dois canais
+        {
+            buffer.addFrom (0, 0, buffer, 1, 0, total);
+            buffer.copyFrom (1, 0, buffer, 0, 0, total);
+        }
+        buffer.applyGain (outputEnabled.load() ? juce::Decibels::decibelsToGain (volumeDb.load() + volumeTrimDb) : 0.0f);
+        return;
+    }
     juce::ScopedNoDenormals noDenormals;
     readMidi (midi);
     const int total = buffer.getNumSamples();

@@ -86,6 +86,7 @@ public:
     // Troca o tipo do delay: cada tipo guarda os proprios ajustes.
     void selectDelayType (int type);
     std::atomic<bool> economy { false };      // menos processamento (tablets fracos)
+    std::atomic<bool> cleanTest { false };    // diagnostico: entrada direto na saida
     std::atomic<bool> outputEnabled { true }; // o app do tablet comeca mudo
     // Volume geral: vale para todos os presets e cenas, fica guardado no aparelho.
     // 0 = nivel padrao (meio do knob), 8 dB abaixo do ganho cheio para nao sair alto
