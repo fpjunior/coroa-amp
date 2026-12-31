@@ -156,7 +156,8 @@ private:
         showLatency();
     }
 
-    // Atraso informado pelo Android (entrada + saida) e falhas do audio.
+    // Atraso informado pelo Android (entrada + saida), uso do processador pelo
+    // som e falhas nos ultimos 5 segundos.
     void showLatency()
     {
         juce::String text = "AUDIO";
@@ -170,8 +171,13 @@ private:
                     samples = 2 * device->getCurrentBufferSizeSamples();
                 text << "  " << juce::roundToInt (samples * 1000.0 / rate) << " ms";
             }
-            if (device->getXRunCount() > 0)
-                text << "  (" << device->getXRunCount() << " falhas)";
+            text << "  CPU " << juce::roundToInt (devices.getCpuUsage() * 100.0) << "%";
+            const int total = juce::jmax (0, device->getXRunCount());
+            xruns.add (total);
+            if (xruns.size() > 11) // o relogio bate duas vezes por segundo
+                xruns.remove (0);
+            if (const int recent = total - xruns.getFirst(); recent > 0)
+                text << "  falhas " << recent;
         }
         audio.setButtonText (text);
     }
@@ -190,4 +196,5 @@ private:
     Backdrop backdrop;
     std::unique_ptr<juce::AudioDeviceSelectorComponent> selector;
     bool soundOn = false;
+    juce::Array<int> xruns;
 };

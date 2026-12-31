@@ -20,7 +20,8 @@ App para tablet (Android 7.0 ou mais novo, 32 ou 64 bits). É só o app, sem VST
 ## Barra de cima
 
 - **VOLUME** (canto de baixo): 0 dB, no meio, é o nível padrão; vai até +12 dB.
-- **AUDIO:** mostra o atraso informado pelo Android; abre dispositivo, taxa e tamanho do bloco. Bloco menor = menos atraso; se estalar, aumente.
+- **AUDIO:** mostra o atraso informado pelo Android, o uso do processador pelo som (CPU) e as falhas
+  dos últimos 5 segundos; abre dispositivo, taxa e tamanho do bloco. Bloco menor = menos atraso; se estalar, aumente.
 - **MIDI BLUETOOTH:** parear o controlador. Controladores USB entram sozinhos.
 - **MAPEAR MIDI:** toque nele e depois no controle que quer ligar ao pedal.
 - **MODO ECONOMICO:** drive com metade do processamento. Ligue se o som estiver falhando.
@@ -59,3 +60,11 @@ em **Importar preset...**.
 
 Os presets guardam só os ajustes. A captura e os IRs que eles usam precisam ser importados no
 tablet; o app acha cada um pelo nome do arquivo (importe e abra o preset de novo).
+
+## Falhas (estalos)
+
+Se **falhas** aparecer com frequência no botão AUDIO:
+
+1. Aumente o bloco (384, 480...).
+2. Se **CPU** estiver acima de 70%, a captura é pesada demais para o tablet: teste uma captura
+   "lite"/"feather"/"nano" ou um dos amps do plugin (Top Boost, Clean Boutique, Brit Chime).

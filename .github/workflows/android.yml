@@ -44,9 +44,20 @@ jobs:
           python3 android/gen_jucer.py ../JUCE ../nam ~/coroa.keystore
           PROJUCER=$(find ../JUCE/build -type f -name Projucer -perm -u+x | head -1)
           xvfb-run -a "$PROJUCER" --resave android/_gen/CoroaAmp.jucer
+          python3 android/otimizar.py android/_gen/Builds/Android/app/CMakeLists.txt ../nam
       - name: Compilar o APK
         working-directory: android/_gen/Builds/Android
         run: gradle --no-daemon assembleRelease_Release
+      - name: Conferir a otimizacao usada na captura NAM
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re
+          for db in pathlib.Path("android/_gen/Builds/Android/app/.cxx").rglob("compile_commands.json"):
+              for entry in json.loads(db.read_text()):
+                  if entry["file"].endswith(("NAM/wavenet.cpp", "NAM/wavenet/model.cpp", "NAM/dsp.cpp", "PluginProcessor.cpp")):
+                      flags = re.findall(r" (-O\w+|-DNDEBUG\S*)", entry["command"])
+                      print(entry["file"].split("/")[-1], db.parent.name, flags)
+          PY
       - name: Separar o APK
         run: cp "$(find android/_gen/Builds/Android -name '*.apk' | head -1)" CoroaAmp.apk && ls -l CoroaAmp.apk
       - uses: actions/upload-artifact@v4

@@ -87,15 +87,15 @@ private:
 
     void startAudio()
     {
-        const auto saved = juce::XmlDocument::parse (appFile ("audio2.xml"));
+        const auto saved = juce::XmlDocument::parse (appFile ("audio3.xml"));
         devices.initialise (1, 2, saved.get(), true);
-        if (saved == nullptr) // primeira vez: menor bloco, para menos atraso
+        if (saved == nullptr) // primeira vez: bloco pequeno, mas com folga para nao falhar
             if (auto* device = devices.getCurrentAudioDevice())
             {
                 auto setup = devices.getAudioDeviceSetup();
                 const auto sizes = device->getAvailableBufferSizes();
-                for (int size : sizes)
-                    if (size >= 96) { setup.bufferSize = size; break; }
+                for (int i = 1; i < sizes.size(); ++i) // pelo menos 2 blocos do aparelho
+                    if (sizes[i] >= 256) { setup.bufferSize = sizes[i]; break; }
                 devices.setAudioDeviceSetup (setup, true);
             }
         player.setProcessor (processor.get());
@@ -139,7 +139,7 @@ private:
         if (processor->economy.load()) appFile ("economico").replaceWithText ("1");
         else                           appFile ("economico").deleteFile();
         if (auto xml = devices.createStateXml())
-            xml->writeTo (appFile ("audio2.xml"));
+            xml->writeTo (appFile ("audio3.xml"));
     }
 
     std::unique_ptr<CoroaAmpProcessor> processor;
