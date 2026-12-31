@@ -19,7 +19,7 @@ App para tablet (Android 7.0 ou mais novo, 32 ou 64 bits). É só o app, sem VST
 
 ## Barra de cima
 
-- **AUDIO:** dispositivo, taxa e tamanho do bloco. Bloco menor = menos atraso; se estalar, aumente.
+- **AUDIO:** mostra o atraso informado pelo Android; abre dispositivo, taxa e tamanho do bloco. Bloco menor = menos atraso; se estalar, aumente.
 - **MIDI BLUETOOTH:** parear o controlador. Controladores USB entram sozinhos.
 - **MAPEAR MIDI:** toque nele e depois no controle que quer ligar ao pedal.
 - **MODO ECONOMICO:** drive com metade do processamento. Ligue se o som estiver falhando.
@@ -33,3 +33,28 @@ App para tablet (Android 7.0 ou mais novo, 32 ou 64 bits). É só o app, sem VST
 - O APK é assinado com uma chave guardada no cache do GitHub. Se o cache expirar (7 dias sem
   uso), a próxima versão só instala depois de desinstalar a anterior, o que apaga presets e
   arquivos importados.
+
+## Latência
+
+- **Não use fone nem caixa Bluetooth:** somam de 100 a 300 ms. Use fio, de preferência na interface.
+- No botão **AUDIO**, escolha o menor bloco que não estale.
+- Feche os outros apps e desligue a economia de bateria.
+- Alguns tablets não conseguem atraso baixo, com qualquer app.
+
+## Presets dentro do app
+
+No Mac, dentro da pasta do projeto:
+
+```
+git pull
+cp ~/Library/Application\ Support/Kralinfo/Coroa\ Amp/Presets/*.coroa assets/presets/
+git add assets/presets
+git commit -m "meus presets"
+git push
+```
+
+O GitHub gera um APK novo já com eles. Também dá para trazer um `.coroa` pelo menu de presets,
+em **Importar preset...**.
+
+Os presets guardam só os ajustes. A captura e os IRs que eles usam precisam ser importados no
+tablet; o app acha cada um pelo nome do arquivo (importe e abra o preset de novo).

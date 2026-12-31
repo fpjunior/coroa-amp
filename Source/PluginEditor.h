@@ -34,6 +34,7 @@ private:
     void moveBlock (int step);
     void stepPreset (int delta);
     void presetMenu();
+    void importPreset();
     void save (bool askName);
     void loadPreset (const juce::File&);
     void showError (const juce::Result&);

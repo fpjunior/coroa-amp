@@ -153,6 +153,27 @@ private:
     void timerCallback() override
     {
         economy.setToggleState (processor.economy.load(), juce::dontSendNotification);
+        showLatency();
+    }
+
+    // Atraso informado pelo Android (entrada + saida) e falhas do audio.
+    void showLatency()
+    {
+        juce::String text = "AUDIO";
+        if (auto* device = devices.getCurrentAudioDevice())
+        {
+            const double rate = device->getCurrentSampleRate();
+            if (rate > 0)
+            {
+                int samples = device->getInputLatencyInSamples() + device->getOutputLatencyInSamples();
+                if (samples <= 0)
+                    samples = 2 * device->getCurrentBufferSizeSamples();
+                text << "  " << juce::roundToInt (samples * 1000.0 / rate) << " ms";
+            }
+            if (device->getXRunCount() > 0)
+                text << "  (" << device->getXRunCount() << " falhas)";
+        }
+        audio.setButtonText (text);
     }
 
     struct Backdrop final : juce::Component

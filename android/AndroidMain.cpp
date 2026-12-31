@@ -1,6 +1,7 @@
 // App do Coroa Amp para Android: liga o processador ao audio e ao MIDI do tablet.
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "AndroidShell.h"
+#include "ArtData.h"
 
 class CoroaAndroidApp final : public juce::JUCEApplication, private juce::Timer
 {
@@ -11,6 +12,7 @@ public:
 
     void initialise (const juce::String&) override
     {
+        installPresets();
         processor = std::make_unique<CoroaAmpProcessor>();
         loadState();
         window = std::make_unique<Window> (*processor, devices);
@@ -61,9 +63,31 @@ private:
         return CoroaAmpProcessor::presetFolder().getParentDirectory().getChildFile (name);
     }
 
+    // Copia os presets do APK uma vez so: o que o usuario mudar ou apagar fica assim.
+    static void installPresets()
+    {
+        const auto list = appFile ("presets_instalados.txt");
+        auto installed = juce::StringArray::fromLines (list.loadFileAsString());
+        const auto folder = CoroaAmpProcessor::presetFolder();
+        folder.createDirectory();
+        for (int i = 0; i < ArtData::namedResourceListSize; ++i)
+        {
+            const auto name = juce::String::fromUTF8 (ArtData::getNamedResourceOriginalFilename (ArtData::namedResourceList[i]));
+            if (! name.endsWithIgnoreCase (".coroa") || installed.contains (name))
+                continue;
+            int size = 0;
+            const auto* data = ArtData::getNamedResource (ArtData::namedResourceList[i], size);
+            const auto file = folder.getChildFile (name);
+            if (file.existsAsFile() || file.replaceWithData (data, (size_t) size))
+                installed.add (name);
+        }
+        installed.removeEmptyStrings();
+        list.replaceWithText (installed.joinIntoString ("\n"));
+    }
+
     void startAudio()
     {
-        const auto saved = juce::XmlDocument::parse (appFile ("audio.xml"));
+        const auto saved = juce::XmlDocument::parse (appFile ("audio2.xml"));
         devices.initialise (1, 2, saved.get(), true);
         if (saved == nullptr) // primeira vez: menor bloco, para menos atraso
             if (auto* device = devices.getCurrentAudioDevice())
@@ -71,7 +95,7 @@ private:
                 auto setup = devices.getAudioDeviceSetup();
                 const auto sizes = device->getAvailableBufferSizes();
                 for (int size : sizes)
-                    if (size >= 128) { setup.bufferSize = size; break; }
+                    if (size >= 96) { setup.bufferSize = size; break; }
                 devices.setAudioDeviceSetup (setup, true);
             }
         player.setProcessor (processor.get());
@@ -115,7 +139,7 @@ private:
         if (processor->economy.load()) appFile ("economico").replaceWithText ("1");
         else                           appFile ("economico").deleteFile();
         if (auto xml = devices.createStateXml())
-            xml->writeTo (appFile ("audio.xml"));
+            xml->writeTo (appFile ("audio2.xml"));
     }
 
     std::unique_ptr<CoroaAmpProcessor> processor;

@@ -29,6 +29,9 @@ for name in ("amp.png cab.png knob.png chave.png knob_pedal.png pedal_delay.png 
     add(root / "assets" / "img" / name, resource=True)
 add(root / "assets" / "img" / "icone.png")
 icon = files[-1].split('"')[1]
+# presets que vao dentro do app
+for f in sorted((root / "assets" / "presets").glob("*.coroa")):
+    add(f, resource=True)
 
 modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats", "juce_audio_processors",
            "juce_audio_utils", "juce_core", "juce_data_structures", "juce_dsp", "juce_events",

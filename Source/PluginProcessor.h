@@ -87,11 +87,17 @@ public:
     void selectDelayType (int type);
     std::atomic<bool> economy { false };      // menos processamento (tablets fracos)
     std::atomic<bool> outputEnabled { true }; // o app do tablet comeca mudo
+    // Volume geral: vale para todos os presets e cenas, fica guardado no aparelho.
+    static constexpr float minVolumeDb = -40.0f, maxVolumeDb = 6.0f;
+    float getVolume() const { return volumeDb.load(); }
+    void setVolume (float db);
     void selectReverbType (int type);
     void selectDriveType (int type);
 
     // Arquivos de IR em assets/local e na pasta IRs do usuario
     static juce::File irFolder();
+    static juce::File capturesFolder(); // capturas importadas no tablet
+    static juce::File volumeFile();
     static juce::Array<juce::File> irFiles();
 
     // MIDI Learn (chamar na thread da interface). Alvos: id de parametro,
@@ -163,7 +169,8 @@ private:
     static constexpr int tunerSize = 8192;
     std::array<std::atomic<float>, tunerSize> tunerRing {};
     std::atomic<int> tunerWrite { 0 };
-    float muteGain = 1.0f;
+    float muteGain = 1.0f, volumeGain = 1.0f;
+    std::atomic<float> volumeDb { 0.0f };
     double lastTap = 0.0;
     juce::Array<double> taps;
     juce::dsp::Convolution cab;

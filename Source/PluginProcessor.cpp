@@ -78,6 +78,22 @@ CoroaAmpProcessor::CoroaAmpProcessor()
         setCabEnabled (! nam.includesCab());
     ensureScenes();
     loadMidiMap();
+    const auto saved = volumeFile().loadFileAsString();
+    if (saved.isNotEmpty())
+        volumeDb = juce::jlimit (minVolumeDb, maxVolumeDb, saved.getFloatValue());
+    volumeGain = juce::Decibels::decibelsToGain (volumeDb.load());
+}
+
+juce::File CoroaAmpProcessor::volumeFile()
+{
+    return presetFolder().getParentDirectory().getChildFile ("volume.txt");
+}
+
+void CoroaAmpProcessor::setVolume (float db)
+{
+    volumeDb = juce::jlimit (minVolumeDb, maxVolumeDb, db);
+    volumeFile().getParentDirectory().createDirectory();
+    volumeFile().replaceWithText (juce::String (volumeDb.load(), 1));
 }
 
 CoroaAmpProcessor::~CoroaAmpProcessor()
@@ -368,6 +384,11 @@ juce::Result CoroaAmpProcessor::loadDefaultCapture()
     const auto files = embeddedFiles (".nam");
     if (files.isEmpty())
     {
+        // app sem captura embutida (Android): usa a primeira importada
+        auto imported = capturesFolder().findChildFiles (juce::File::findFiles, false, "*.nam");
+        imported.sort();
+        if (! imported.isEmpty() && nam.load (imported.getFirst()).wasOk())
+            return juce::Result::ok();
         nam.clear();
         return juce::Result::fail ("Sem captura embutida.");
     }
@@ -392,6 +413,9 @@ juce::Result CoroaAmpProcessor::useEmbeddedIR (const juce::String& name)
             apvts.state.setProperty ("irPath", "embutido:" + name, nullptr);
             return juce::Result::ok();
         }
+    const auto imported = irFolder().getChildFile (name); // preset feito em outro aparelho
+    if (imported.existsAsFile())
+        return loadCabIR (imported);
     return juce::Result::fail ("IR embutido nao encontrado: " + name);
 }
 
@@ -693,6 +717,10 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const float end = muteGain + juce::jlimit (-0.25f, 0.25f, target - muteGain);
     buffer.applyGainRamp (0, total, muteGain, end);
     muteGain = end;
+
+    const float volume = juce::Decibels::decibelsToGain (volumeDb.load());
+    buffer.applyGainRamp (0, total, volumeGain, volume);
+    volumeGain = volume;
 
     float peak = buffer.getMagnitude (0, 0, total);
     if (buffer.getNumChannels() > 1)
@@ -1130,16 +1158,35 @@ void CoroaAmpProcessor::clearCabIR()
     apvts.state.removeProperty ("irPath", nullptr);
 }
 
+namespace
+{
+// Um preset vindo de outro aparelho guarda o caminho de la: procura pelo nome aqui.
+juce::File fileFromState (const juce::String& path, const juce::File& folder)
+{
+    if (path.isEmpty() || path.startsWith ("embutido:"))
+        return {};
+    if (juce::File::isAbsolutePath (path) && juce::File (path).existsAsFile())
+        return juce::File (path);
+    const auto local = folder.getChildFile (path.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false));
+    if (local.existsAsFile())
+        return local;
+    return juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();
+}
+}
+
+juce::File CoroaAmpProcessor::capturesFolder()
+{
+    return presetFolder().getSiblingFile ("Capturas");
+}
+
 juce::File CoroaAmpProcessor::getCaptureFile() const
 {
-    const auto path = apvts.state.getProperty ("namPath").toString();
-    return path.isEmpty() ? juce::File() : juce::File (path);
+    return fileFromState (apvts.state.getProperty ("namPath").toString(), capturesFolder());
 }
 
 juce::File CoroaAmpProcessor::getCabIRFile() const
 {
-    const auto path = apvts.state.getProperty ("irPath").toString();
-    return path.isEmpty() || path.startsWith ("embutido:") ? juce::File() : juce::File (path);
+    return fileFromState (apvts.state.getProperty ("irPath").toString(), irFolder());
 }
 
 juce::AudioProcessorEditor* CoroaAmpProcessor::createEditor()

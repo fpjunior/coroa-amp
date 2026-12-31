@@ -255,6 +255,8 @@ struct CoroaAmpEditor::Impl
 
     // amp: GAIN BASS MID TREBLE PRESENCE MASTER; barra: INPUT GATE; caixa: CAB MIX
     std::array<juce::Slider, 10> knobs;
+    juce::Slider volume;
+    juce::Label volumeLabel;
     std::array<juce::Label, 10> labels;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 10> attachments;
     juce::ComboBox modelBox;
@@ -377,6 +379,21 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
         l.setJustificationType (juce::Justification::centred);
         addAndMakeVisible (l);
     }
+
+    impl->volume.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    impl->volume.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    impl->volume.setRange (CoroaAmpProcessor::minVolumeDb, CoroaAmpProcessor::maxVolumeDb, 0.5);
+    impl->volume.setTextValueSuffix (" dB");
+    impl->volume.setDoubleClickReturnValue (true, 0.0);
+    impl->volume.setPopupDisplayEnabled (true, true, this);
+    impl->volume.setValue (processor.getVolume(), juce::dontSendNotification);
+    impl->volume.onValueChange = [this] { processor.setVolume ((float) impl->volume.getValue()); };
+    addAndMakeVisible (impl->volume);
+    impl->volumeLabel.setText ("VOLUME", juce::dontSendNotification);
+    impl->volumeLabel.setColour (juce::Label::textColourId, cream);
+    impl->volumeLabel.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+    impl->volumeLabel.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (impl->volumeLabel);
 
     for (juce::Button* b : std::initializer_list<juce::Button*> { &impl->prev, &impl->next, &impl->preset, &impl->saveButton,
                              &impl->mute, &impl->power, &impl->loadNam, &impl->clearNam, &impl->loadIr, &impl->midiButton })
@@ -894,12 +911,33 @@ void CoroaAmpEditor::chooseFile (bool capture)
     impl->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), capture] (const juce::FileChooser& fc)
         {
-            const auto file = pickedFile (fc, capture ? CoroaAmpProcessor::presetFolder().getSiblingFile ("Capturas")
+            const auto file = pickedFile (fc, capture ? CoroaAmpProcessor::capturesFolder()
                                                       : CoroaAmpProcessor::irFolder());
             if (safe == nullptr || file == juce::File())
                 return;
             safe->showError (capture ? safe->processor.loadCapture (file) : safe->processor.loadCabIR (file));
             safe->refresh();
+        });
+}
+
+// Traz um .coroa de outro lugar para a pasta de presets e ja abre.
+void CoroaAmpEditor::importPreset()
+{
+    impl->chooser = std::make_unique<juce::FileChooser> ("Escolha o preset", juce::File(), anyOnAndroid ("*.coroa"));
+    impl->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe = juce::Component::SafePointer<CoroaAmpEditor> (this)] (const juce::FileChooser& fc)
+        {
+            auto file = pickedFile (fc, CoroaAmpProcessor::presetFolder());
+            if (safe == nullptr || file == juce::File())
+                return;
+            const auto target = CoroaAmpProcessor::presetFolder().getChildFile (file.getFileName());
+            if (file != target)
+            {
+                target.getParentDirectory().createDirectory();
+                if (! file.copyFileTo (target))
+                    return safe->showError (juce::Result::fail ("Nao consegui copiar o preset."));
+            }
+            safe->loadPreset (target);
         });
 }
 
@@ -930,6 +968,7 @@ void CoroaAmpEditor::presetMenu()
                       files[i].getFileNameWithoutExtension() == processor.getPresetName());
     menu.addSeparator();
     menu.addItem (1000, "Salvar como novo...");
+    menu.addItem (1002, "Importar preset...");
     menu.addItem (1001, "Excluir preset atual", processor.getPresetName().isNotEmpty());
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (impl->preset),
         [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), files] (int id)
@@ -938,6 +977,8 @@ void CoroaAmpEditor::presetMenu()
                 return;
             if (id == 1000)
                 safe->save (true);
+            else if (id == 1002)
+                safe->importPreset();
             else if (id == 1001) // vai para a Lixeira, da para recuperar
             {
                 auto& proc = safe->processor;
@@ -1037,8 +1078,11 @@ void CoroaAmpEditor::resized()
     impl->drivePanel->setBounds (mainArea);
     impl->reverbPanel->setBounds (mainArea);
 
-    // barra de baixo: INPUT | captura ou IR | GATE
+    // barra de baixo: INPUT | captura ou IR | GATE e VOLUME
     auto io = ioArea.reduced (60, 6);
+    auto volume = io.removeFromRight (120);
+    impl->volumeLabel.setBounds (volume.removeFromLeft (62));
+    impl->volume.setBounds (volume.removeFromLeft (52));
     auto placeKnob = [this] (size_t i, juce::Rectangle<int> r)
     {
         impl->labels[i].setBounds (r.removeFromLeft (52));

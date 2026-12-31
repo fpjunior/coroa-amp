@@ -1,0 +1,3 @@
+Coloque aqui os presets (.coroa) que devem vir dentro do app Android.
+No Mac eles ficam em: ~/Library/Application Support/Kralinfo/Coroa Amp/Presets
+Capturas (.nam) e IRs (.wav) NAO vao aqui: importe no tablet.
