@@ -1,0 +1,35 @@
+# Coroa Amp no Android
+
+App para tablet (Android 7.0 ou mais novo, 32 ou 64 bits). É só o app, sem VST.
+
+## Baixar e instalar
+
+1. No GitHub, abra **Actions → Compilar (Android)** e escolha a execução mais recente do branch.
+2. Em **Artifacts**, baixe **CoroaAmp-android** (precisa estar logado) e abra o `.zip`.
+3. Passe o `CoroaAmp.apk` para o tablet e toque nele. Autorize "instalar apps desta fonte".
+4. Ao abrir, permita o **microfone** (é a entrada de áudio, também usada pela interface USB).
+
+## Primeiro uso
+
+- Ligue a guitarra por uma **interface de áudio USB** (cabo OTG) e use fone ou a saída da interface.
+- O app abre **mudo**. Toque em **LIGAR SOM** depois de conectar o fone: com o microfone e o
+  alto-falante do próprio tablet dá microfonia.
+- **Sua captura e seus IRs não vão no APK.** Copie o `.nam` e os `.wav` para o tablet e use
+  **Carregar captura** e o botão de IR do gabinete. O app guarda uma cópia.
+
+## Barra de cima
+
+- **AUDIO:** dispositivo, taxa e tamanho do bloco. Bloco menor = menos atraso; se estalar, aumente.
+- **MIDI BLUETOOTH:** parear o controlador. Controladores USB entram sozinhos.
+- **MAPEAR MIDI:** toque nele e depois no controle que quer ligar ao pedal.
+- **MODO ECONOMICO:** drive com metade do processamento. Ligue se o som estiver falhando.
+
+## Limites
+
+- Há compatibilidade com interfaces USB que o próprio Android reconhece (padrão "class compliant").
+  Nem toda interface funciona, e o atraso varia de um tablet para outro.
+- A captura NAM é a parte mais pesada. Se falhar, teste uma captura "lite"/"nano" ou um dos
+  amps do próprio plugin (Top Boost, Clean Boutique, Brit Chime).
+- O APK é assinado com uma chave guardada no cache do GitHub. Se o cache expirar (7 dias sem
+  uso), a próxima versão só instala depois de desinstalar a anterior, o que apaga presets e
+  arquivos importados.
