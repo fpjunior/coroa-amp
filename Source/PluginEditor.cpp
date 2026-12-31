@@ -383,6 +383,7 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     impl->volume.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     impl->volume.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     impl->volume.setRange (CoroaAmpProcessor::minVolumeDb, CoroaAmpProcessor::maxVolumeDb, 0.5);
+    impl->volume.setSkewFactorFromMidPoint (0.0); // 0 dB no meio do knob
     impl->volume.setTextValueSuffix (" dB");
     impl->volume.setDoubleClickReturnValue (true, 0.0);
     impl->volume.setPopupDisplayEnabled (true, true, this);

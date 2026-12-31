@@ -88,7 +88,8 @@ public:
     std::atomic<bool> economy { false };      // menos processamento (tablets fracos)
     std::atomic<bool> outputEnabled { true }; // o app do tablet comeca mudo
     // Volume geral: vale para todos os presets e cenas, fica guardado no aparelho.
-    static constexpr float minVolumeDb = -40.0f, maxVolumeDb = 6.0f;
+    // 0 = nivel padrao (meio do knob), 8 dB abaixo do ganho cheio para nao sair alto
+    static constexpr float minVolumeDb = -40.0f, maxVolumeDb = 12.0f, volumeTrimDb = -8.0f;
     float getVolume() const { return volumeDb.load(); }
     void setVolume (float db);
     void selectReverbType (int type);

@@ -81,12 +81,12 @@ CoroaAmpProcessor::CoroaAmpProcessor()
     const auto saved = volumeFile().loadFileAsString();
     if (saved.isNotEmpty())
         volumeDb = juce::jlimit (minVolumeDb, maxVolumeDb, saved.getFloatValue());
-    volumeGain = juce::Decibels::decibelsToGain (volumeDb.load());
+    volumeGain = juce::Decibels::decibelsToGain (volumeDb.load() + volumeTrimDb);
 }
 
 juce::File CoroaAmpProcessor::volumeFile()
 {
-    return presetFolder().getParentDirectory().getChildFile ("volume.txt");
+    return presetFolder().getParentDirectory().getChildFile ("volume2.txt");
 }
 
 void CoroaAmpProcessor::setVolume (float db)
@@ -718,9 +718,17 @@ void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     buffer.applyGainRamp (0, total, muteGain, end);
     muteGain = end;
 
-    const float volume = juce::Decibels::decibelsToGain (volumeDb.load());
+    const float volume = juce::Decibels::decibelsToGain (volumeDb.load() + volumeTrimDb);
     buffer.applyGainRamp (0, total, volumeGain, volume);
     volumeGain = volume;
+    if (volumeDb.load() > 0.0f) // acima do padrao: arredonda os picos em vez de estourar
+        for (int c = 0; c < buffer.getNumChannels(); ++c)
+        {
+            auto* x = buffer.getWritePointer (c);
+            for (int i = 0; i < total; ++i)
+                if (const float level = std::abs (x[i]); level > 0.9f)
+                    x[i] = std::copysign (0.9f + 0.1f * std::tanh ((level - 0.9f) / 0.1f), x[i]);
+        }
 
     float peak = buffer.getMagnitude (0, 0, total);
     if (buffer.getNumChannels() > 1)
