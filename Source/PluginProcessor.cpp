@@ -1186,9 +1186,11 @@ juce::File fileFromState (const juce::String& path, const juce::File& folder)
         return {};
     if (juce::File::isAbsolutePath (path) && juce::File (path).existsAsFile())
         return juce::File (path);
-    const auto local = folder.getChildFile (path.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false));
-    if (local.existsAsFile())
-        return local;
+    const auto name = path.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false);
+    // a importacao no Android tira caracteres como # do nome
+    for (const auto& candidate : { name, juce::File::createLegalFileName (name) })
+        if (folder.getChildFile (candidate).existsAsFile())
+            return folder.getChildFile (candidate);
     return juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();
 }
 }
