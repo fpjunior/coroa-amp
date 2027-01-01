@@ -13,6 +13,9 @@ public:
     juce::Result loadFromMemory (const void* data, int size); // captura embutida
     bool includesCab() const { return hasCab.load(); }         // captura ja tem caixa
     void clear();
+    // versao leve da captura (so nas que trazem os dois tamanhos, como as A2)
+    void setLite (bool shouldBeLite);
+    bool hasLiteVersion() const { return slimmable.load(); }
     void prepare (double sampleRate, int maxBlock);
 
     // Processa mono no proprio buffer. Retorna false se nao ha captura ativa.
@@ -30,8 +33,9 @@ private:
     juce::SpinLock swapLock;         // troca do ponteiro x audio
     double hostRate = 48000.0;
     int hostBlock = 512;
+    bool lite = false; // protegido por setupLock
     std::atomic<double> modelRate { -1.0 };
-    std::atomic<bool> loaded { false }, hasCab { false };
+    std::atomic<bool> loaded { false }, hasCab { false }, slimmable { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NamSlot)
 };

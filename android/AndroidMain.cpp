@@ -125,7 +125,8 @@ private:
         juce::MemoryBlock data;
         if (appFile ("estado.bin").loadFileAsData (data) && data.getSize() > 0)
             processor->setStateInformation (data.getData(), (int) data.getSize());
-        processor->economy = appFile ("economico").existsAsFile();
+        // nos tablets o modo economico vem ligado; so o "0" gravado desliga
+        processor->setEconomy (appFile ("modo_leve").loadFileAsString() != "0");
     }
 
     void saveState()
@@ -136,8 +137,7 @@ private:
         processor->getStateInformation (data);
         appFile ("estado.bin").getParentDirectory().createDirectory();
         appFile ("estado.bin").replaceWithData (data.getData(), data.getSize());
-        if (processor->economy.load()) appFile ("economico").replaceWithText ("1");
-        else                           appFile ("economico").deleteFile();
+        appFile ("modo_leve").replaceWithText (processor->economy.load() ? "1" : "0");
         if (auto xml = devices.createStateXml())
             xml->writeTo (appFile ("audio3.xml"));
     }

@@ -44,6 +44,18 @@ public:
             amount.setCurrentAndTargetValue (0.0f);
             amount.setTargetValue (on ? 1.0f : 0.0f);
         }
+        // desligado: so mantem a memoria em dia, sem fazer contas
+        if (! on && ! amount.isSmoothing() && amount.getCurrentValue() == 0.0f)
+        {
+            for (int i = 0; i < num; ++i)
+            {
+                lines[0][write] = left[i];
+                lines[1][write] = right != nullptr ? right[i] : left[i];
+                if (++write == lines[0].size())
+                    write = 0;
+            }
+            return;
+        }
         const float hz = type == chorus ? 0.1f * std::pow (50.0f, rate)    // 0,1 a 5 Hz
                        : type == rotary ? 0.7f * std::pow (10.0f, rate)    // lento a rapido
                                         : 1.0f * std::pow (12.0f, rate);   // tremolo: 1 a 12 Hz

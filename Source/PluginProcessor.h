@@ -86,6 +86,8 @@ public:
     // Troca o tipo do delay: cada tipo guarda os proprios ajustes.
     void selectDelayType (int type);
     std::atomic<bool> economy { false };      // menos processamento (tablets fracos)
+    // liga/desliga o modo economico, inclusive a versao leve da captura
+    void setEconomy (bool on) { economy = on; nam.setLite (on); }
     std::atomic<bool> cleanTest { false };    // diagnostico: entrada direto na saida
     std::atomic<bool> outputEnabled { true }; // o app do tablet comeca mudo
     // Volume geral: vale para todos os presets e cenas, fica guardado no aparelho.

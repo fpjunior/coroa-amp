@@ -820,7 +820,7 @@ void CoroaAmpProcessor::processDrive (int num)
     const bool lite = economy.load();
     const int factor = lite ? 2 : 4;
     auto& sampler = lite ? oversamplingLite : oversampling;
-    if (lite && driveAmount.getTargetValue() == 0.0f && ! driveAmount.isSmoothing())
+    if (! driveOn && driveAmount.getCurrentValue() == 0.0f && ! driveAmount.isSmoothing())
     {
         levelGain.setTargetValue (juce::Decibels::decibelsToGain (driveOn ? param ("driveLevel") : 0.0f));
         for (int i = 0; i < num; ++i)

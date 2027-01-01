@@ -27,6 +27,15 @@ else()
     set(COROA_FORMATS VST3 Standalone)
 endif()
 
+if(WIN32)
+    # o .exe nao depende do "Visual C++ Redistributable" instalado
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    # copiar o VST3 para "Program Files" exige administrador e derruba o build
+    set(COROA_COPY FALSE)
+else()
+    set(COROA_COPY TRUE)
+endif()
+
 juce_add_plugin(CoroaAmp
     COMPANY_NAME "Kralinfo"
     IS_SYNTH FALSE
@@ -36,7 +45,7 @@ juce_add_plugin(CoroaAmp
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "O Coroa Amp precisa da entrada de audio para processar o som da sua guitarra."
-    COPY_PLUGIN_AFTER_BUILD TRUE
+    COPY_PLUGIN_AFTER_BUILD ${COROA_COPY}
     PLUGIN_MANUFACTURER_CODE Kral
     PLUGIN_CODE CoAm
     FORMATS ${COROA_FORMATS}
@@ -65,6 +74,18 @@ target_link_libraries(CoroaAmp PRIVATE
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags)
+
+# Windows: driver ASIO das interfaces de audio (Ampero, Focusrite etc.).
+# Cabecalhos oficiais da Steinberg (licenca ASIO propria ou GPLv3).
+if(WIN32)
+    include(FetchContent)
+    FetchContent_Declare(asio
+        GIT_REPOSITORY https://github.com/audiosdk/asio.git
+        GIT_TAG 496a0765b8bb9c26f764f22f9a9712a937177db2)
+    FetchContent_MakeAvailable(asio)
+    target_include_directories(CoroaAmp PRIVATE "${asio_SOURCE_DIR}/common")
+    target_compile_definitions(CoroaAmp PUBLIC JUCE_ASIO=1)
+endif()
 
 # Imagens da interface
 juce_add_binary_data(CoroaArt NAMESPACE ArtData HEADER_NAME ArtData.h SOURCES

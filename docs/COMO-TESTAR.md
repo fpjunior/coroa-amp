@@ -165,3 +165,9 @@ Cada tipo guarda os próprios knobs.
 
 Com **3X** entra uma terceira cabeça no centro (linha **C**): o triplo estéreo, com uma nota
 na esquerda, uma no meio e uma na direita.
+
+## Windows
+1. Instale o driver ASIO da sua interface (Ampero Stomp: pagina de downloads da Hotone).
+2. Abra `Coroa Amp.exe`, clique em **Options > Audio/MIDI Settings**.
+3. Em **Audio device type** escolha **ASIO** e selecione o driver da interface.
+4. Desmarque **Mute audio input**.

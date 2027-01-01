@@ -31,7 +31,7 @@ public:
         mapping.onClick = [this] { catcher.setVisible (mapping.getToggleState()); };
         economy.setClickingTogglesState (true);
         economy.setToggleState (processor.economy.load(), juce::dontSendNotification);
-        economy.onClick = [this] { processor.economy = economy.getToggleState(); };
+        economy.onClick = [this] { processor.setEconomy (economy.getToggleState()); };
         catcher.onTap = [this] (juce::Point<int> point)
         {
             mapping.setToggleState (false, juce::dontSendNotification);

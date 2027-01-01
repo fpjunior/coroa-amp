@@ -1,4 +1,4 @@
-name: Compilar (macOS)
+name: Compilar (macOS e Windows)
 on: [push, pull_request, workflow_dispatch]
 jobs:
   macos:
@@ -16,3 +16,22 @@ jobs:
         with:
           name: CoroaAmp-mac
           path: CoroaAmp-mac.zip
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build
+      - run: cmake --build build --config Release --parallel 4
+      - name: Testar carregamento de captura NAM
+        shell: bash
+        run: |
+          APP=$(find build/CoroaNamTest_artefacts -type f -name CoroaNamTest.exe | head -1)
+          "$APP" "$(cat build/nam_dir.txt)/example_models/A2.nam"
+      - name: Juntar o app e o VST3
+        shell: pwsh
+        run: Compress-Archive -Path build/CoroaAmp_artefacts/Release/Standalone, build/CoroaAmp_artefacts/Release/VST3 -DestinationPath CoroaAmp-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CoroaAmp-windows
+          path: CoroaAmp-windows.zip

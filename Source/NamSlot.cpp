@@ -2,6 +2,7 @@
 
 #if COROA_WITH_NAM
  #include <NAM/get_dsp.h>
+ #include <NAM/slimmable.h>
  #include <json.hpp>
 
 struct NamSlot::Model
@@ -63,7 +64,10 @@ juce::Result NamSlot::install (std::unique_ptr<Model> next)
     if (next->dsp == nullptr || next->dsp->NumInputChannels() != 1 || next->dsp->NumOutputChannels() != 1)
         return juce::Result::fail ("Essa captura nao e mono (1 entrada, 1 saida).");
 
+    auto* sizes = dynamic_cast<nam::SlimmableModel*> (next->dsp.get());
     next->dsp->Reset (hostRate, hostBlock);
+    if (sizes != nullptr)
+        sizes->SetSlimmableSize (lite ? 0.0 : 1.0);
     if (next->dsp->HasLoudness())
         next->gain = juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 24.0f,
                          -18.0f - (float) next->dsp->GetLoudness()));
@@ -76,6 +80,7 @@ juce::Result NamSlot::install (std::unique_ptr<Model> next)
     }
     modelRate = rate;
     hasCab = cab;
+    slimmable = sizes != nullptr;
     loaded = true;
     return juce::Result::ok(); // o modelo antigo e destruido aqui, fora do audio
    #else
@@ -93,8 +98,21 @@ void NamSlot::clear()
         model.swap (old);
     }
     loaded = false;
+    slimmable = false;
     hasCab = false;
     modelRate = -1.0;
+}
+
+void NamSlot::setLite (bool shouldBeLite)
+{
+    const juce::ScopedLock setup (setupLock);
+    lite = shouldBeLite;
+   #if COROA_WITH_NAM
+    // model so muda com setupLock; o NAM troca de tamanho sem parar o audio
+    if (model != nullptr)
+        if (auto* sizes = dynamic_cast<nam::SlimmableModel*> (model->dsp.get()))
+            sizes->SetSlimmableSize (lite ? 0.0 : 1.0);
+   #endif
 }
 
 void NamSlot::prepare (double sampleRate, int maxBlock)

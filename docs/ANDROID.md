@@ -70,3 +70,8 @@ Se **falhas** aparecer com frequência no botão AUDIO:
 1. Aumente o bloco (384, 480...).
 2. Se **CPU** estiver acima de 70%, a captura é pesada demais para o tablet: teste uma captura
    "lite"/"feather"/"nano" ou um dos amps do plugin (Top Boost, Clean Boutique, Brit Chime).
+
+## Processador no limite (estalos com preset)
+- **MODO ECONOMICO** (ligado por padrao no tablet) usa a versao leve das capturas
+  que trazem dois tamanhos (as "A2" da Tone3000). Compare o timbre desligando.
+- Pedal desligado quase nao gasta processador; nao precisa tirar da cadeia.

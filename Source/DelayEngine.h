@@ -38,6 +38,7 @@ public:
         high = {};
         phase = spin = 0.0;
         fresh = true;
+        asleep = false;
         quiet = 0;
         level.setCurrentAndTargetValue (0.0f);
         feed.setCurrentAndTargetValue (0.0f);
@@ -51,6 +52,14 @@ public:
         if (! fed && quiet > (int) (3.0 * sr)) // cauda acabou
             return;
         const auto& s = settings;
+        // delay desligado: nao gasta processador nem guarda repeticoes
+        if (s.level <= 0.0f && level.getCurrentValue() == 0.0f && ! level.isSmoothing())
+        {
+            asleep = true;
+            return;
+        }
+        if (asleep) // religado: comeca com a fita vazia
+            clear();
         if (fresh)
         {
             timeL.setCurrentAndTargetValue (s.timeL);
@@ -171,6 +180,6 @@ private:
     juce::SmoothedValue<float> timeL, timeR, timeC, level, feed;
     std::array<float, 2> damp {}, toneState {}, high {};
     double sr = 48000.0, phase = 0.0, spin = 0.0;
-    bool fresh = true;
+    bool fresh = true, asleep = false;
     int quiet = 0;
 };

@@ -37,15 +37,27 @@ public:
         preWrite = 0;
         fresh = true;
         quiet = 0;
+        asleep = false;
+        roomIdle = tankQuiet = 0;
     }
 
     Settings settings;
 
     void process (const float* inL, const float* inR, float* outL, float* outR, int num, bool fed, const float* guitar)
     {
-        if (! fed && quiet > (int) (2.0 * sr))
-            return;
         const auto& s = settings;
+        // cauda acabou e o reverb esta desligado (ou sem guitarra): nao processa
+        if ((! fed || ! s.on) && quiet > (int) (2.0 * sr))
+        {
+            asleep = true;
+            return;
+        }
+        if (asleep) // religado: sem som velho no pre-delay
+        {
+            preBuffer.clear();
+            asleep = false;
+            quiet = 0;
+        }
         if (fresh)
         {
             feed.setCurrentAndTargetValue (fed ? 1.0f : 0.0f);
@@ -69,7 +81,8 @@ public:
             l[i] = pl[read];
             r[i] = pr[read];
             preWrite = (preWrite + 1) % preSize;
-            loudest = juce::jmax (loudest, std::abs (inL[i] * in), std::abs (l[i]));
+            if (s.on) // desligado, so a cauda conta
+                loudest = juce::jmax (loudest, std::abs (inL[i] * in), std::abs (l[i]));
         }
 
         // cloud: soma no proprio buffer so o som molhado
@@ -78,10 +91,24 @@ public:
         auto* cl = cloudWet.getWritePointer (0);
         auto* cr = cloudWet.getWritePointer (1);
         const int voice = s.type == hall ? CloudReverb::hall : s.type == plate ? CloudReverb::plate : CloudReverb::cloud;
-        tank.process (cl, cr, num, fed && s.type != room && s.on, s.mix, s.size, s.tone,
-                      s.type == cloud ? s.shimmer : 0.0f, voice);
-        juce::FloatVectorOperations::subtract (cl, l, num);
-        juce::FloatVectorOperations::subtract (cr, r, num);
+        // cada reverb so roda quando e o escolhido ou ainda tem cauda
+        const bool tankFed = fed && s.type != room && s.on;
+        if (tankFed)
+            tankQuiet = 0;
+        if (tankQuiet <= (int) (2.0 * sr))
+        {
+            tank.process (cl, cr, num, tankFed, s.mix, s.size, s.tone,
+                          s.type == cloud ? s.shimmer : 0.0f, voice);
+            juce::FloatVectorOperations::subtract (cl, l, num);
+            juce::FloatVectorOperations::subtract (cr, r, num);
+            const float tail = juce::jmax (cloudWet.getMagnitude (0, 0, num), cloudWet.getMagnitude (1, 0, num));
+            tankQuiet = tankFed || tail > 1.0e-5f ? 0 : tankQuiet + num;
+        }
+        else
+        {
+            juce::FloatVectorOperations::clear (cl, num);
+            juce::FloatVectorOperations::clear (cr, num);
+        }
 
         juce::Reverb::Parameters rv;
         rv.roomSize = 0.45f + s.size * 0.5f;
@@ -89,8 +116,24 @@ public:
         rv.width    = 1.0f;
         rv.wetLevel = s.type != room || ! s.on ? 0.0f : s.mix * 0.35f;
         rv.dryLevel = 0.0f;
-        roomVerb.setParameters (rv);
-        roomVerb.processStereo (l, r, num);
+        if (rv.wetLevel > 0.0f)
+        {
+            if (roomIdle > (int) (0.1 * sr))
+                roomVerb.reset();
+            roomIdle = 0;
+        }
+        else
+            roomIdle = juce::jmin (roomIdle + num, 1 << 24);
+        if (roomIdle <= (int) (0.1 * sr)) // o tempo de baixar o volume sem estalo
+        {
+            roomVerb.setParameters (rv);
+            roomVerb.processStereo (l, r, num);
+        }
+        else
+        {
+            juce::FloatVectorOperations::clear (l, num);
+            juce::FloatVectorOperations::clear (r, num);
+        }
 
         for (int i = 0; i < num; ++i)
         {
@@ -110,6 +153,6 @@ private:
     juce::AudioBuffer<float> scratch, cloudWet, preBuffer;
     juce::SmoothedValue<float> feed;
     double sr = 48000.0;
-    bool fresh = true;
-    int quiet = 0, preWrite = 0;
+    bool fresh = true, asleep = false;
+    int quiet = 0, preWrite = 0, roomIdle = 0, tankQuiet = 0;
 };
