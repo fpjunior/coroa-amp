@@ -467,7 +467,7 @@ struct CoroaAmpEditor::Impl
     int dragTile = -1;                 // bloco sendo arrastado
     CoroaAmpProcessor::Order dragOrder {}; // ordem que vai valer se soltar agora
     std::array<Card, CoroaAmpProcessor::numScenes> scenes;
-    Card tapCard, tunerCard;
+    Card tunerCard;
     juce::Array<juce::File> irFiles, shownIRs;
     juce::String irSignature;
     juce::uint32 irScan = 0;
@@ -695,14 +695,9 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
         c.onClick = [this, i] { processor.applyScene (i); refresh(); };
         addAndMakeVisible (c);
     }
-    impl->tapCard.mark = "TAP";
-    impl->tapCard.getProperties().set ("midi", "tap");
     impl->tunerCard.getProperties().set ("midi", "tuner");
-    impl->tapCard.detail = "toque no tempo";
-    impl->tapCard.onClick = [this] { processor.tap(); refresh(); };
     impl->tunerCard.onClick = [this] { processor.tuning = ! processor.tuning.load();
                                        showView (processor.tuning.load() ? View::tuner : View::amp); };
-    addAndMakeVisible (impl->tapCard);
     addAndMakeVisible (impl->tunerCard);
 
     setResizable (true, true);
@@ -848,12 +843,10 @@ void CoroaAmpEditor::refresh()
         impl->scenes[(size_t) i].active = i == processor.getCurrentScene();
         impl->scenes[(size_t) i].repaint();
     }
-    impl->tapCard.title = juce::String (juce::roundToInt (processor.currentBpm.load())) + " BPM";
     impl->tunerCard.mark = "AF";
     impl->tunerCard.title = "AFINADOR";
     impl->tunerCard.detail = tuning ? "ligado (mudo)" : "desligado";
     impl->tunerCard.active = tuning;
-    impl->tapCard.repaint();
     impl->tunerCard.repaint();
 
     // lista de caixas: embutidas + arquivos das pastas (relidas a cada 2 s)
@@ -1276,12 +1269,11 @@ void CoroaAmpEditor::resized()
     impl->cabBox.setBounds (ir.withTrimmedLeft (8));
 
     auto row = scenesArea.reduced (60, 5);
-    const int cards = CoroaAmpProcessor::numScenes + 2;
+    const int cards = CoroaAmpProcessor::numScenes + 1;
     const int cw = juce::jmin (150, row.getWidth() / cards);
     row = row.withSizeKeepingCentre (cw * cards, row.getHeight());
     for (auto& c : impl->scenes)
         c.setBounds (row.removeFromLeft (cw));
-    impl->tapCard.setBounds (row.removeFromLeft (cw));
     impl->tunerCard.setBounds (row.removeFromLeft (cw));
     if (impl->live != nullptr)
         impl->live->setBounds (getLocalBounds());

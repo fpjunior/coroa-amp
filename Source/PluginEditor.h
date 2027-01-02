@@ -2,7 +2,7 @@
 #include "PluginProcessor.h"
 
 // Interface v3: presets no topo, cadeia com miniaturas, tela do bloco no centro,
-// cenas, tap tempo e afinador embaixo.
+// cenas e afinador embaixo.
 class CoroaAmpEditor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
