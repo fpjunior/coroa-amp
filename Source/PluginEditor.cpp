@@ -922,6 +922,10 @@ void CoroaAmpEditor::openMidiMenuAt (juce::Point<int> point)
 void CoroaAmpEditor::midiMenu (juce::Component* clicked, juce::Point<float> position)
 {
     juce::String target;
+    std::function<void()> remove; // pedal do Modo Live: "excluir" no mesmo menu
+    for (auto* c = clicked; c != nullptr && c != this && ! remove; c = c->getParentComponent())
+        if (auto* pedal = dynamic_cast<RemovablePedal*> (c))
+            remove = pedal->remover (clicked);
     for (auto* c = clicked; c != nullptr && c != this && target.isEmpty(); c = c->getParentComponent())
     {
         if (auto* painted = dynamic_cast<MidiTargets*> (c))
@@ -929,7 +933,7 @@ void CoroaAmpEditor::midiMenu (juce::Component* clicked, juce::Point<float> posi
         if (target.isEmpty())
             target = c->getProperties()["midi"].toString();
     }
-    if (target.isEmpty())
+    if (target.isEmpty() && ! remove)
     {
         if (processor.midiLearnTarget().isNotEmpty())
             processor.midiLearn ({});
@@ -939,6 +943,21 @@ void CoroaAmpEditor::midiMenu (juce::Component* clicked, juce::Point<float> posi
     }
 
     juce::PopupMenu menu;
+    if (remove)
+        menu.addItem (20, "Excluir pedal da cadeia");
+    if (target.isEmpty())
+    {
+        menu.addItem (21, "Mapear MIDI...");
+        menu.showMenuAsync (juce::PopupMenu::Options(),
+            [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), remove] (int choice)
+            {
+                if (choice == 20) remove();
+                if (choice == 21 && safe != nullptr) safe->midiMapMenu();
+            });
+        return;
+    }
+    if (remove)
+        menu.addSeparator();
     menu.addSectionHeader (midiName (target));
     if (processor.midiLearnTarget() == target)
         menu.addItem (1, "Cancelar MIDI Learn");
@@ -963,10 +982,15 @@ void CoroaAmpEditor::midiMenu (juce::Component* clicked, juce::Point<float> posi
     menu.addSeparator();
     menu.addItem (5, "Limpar todo o MIDI");
     menu.showMenuAsync (juce::PopupMenu::Options(),
-        [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), target] (int choice)
+        [safe = juce::Component::SafePointer<CoroaAmpEditor> (this), target, remove] (int choice)
         {
             if (safe == nullptr || choice == 0)
                 return;
+            if (choice == 20)
+            {
+                remove();
+                return;
+            }
             auto& p = safe->processor;
             if (choice == 1) p.midiLearn ({});
             if (choice == 2) p.midiLearn (target);

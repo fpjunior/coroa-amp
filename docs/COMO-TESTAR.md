@@ -174,11 +174,11 @@ na esquerda, uma no meio e uma na direita.
 
 ## Modo Live (pedalboard)
 - Botao **LIVE** no topo abre; a chave **LIVE MODE / STUDIO** volta.
-- **Clique** no corpo de um pedal, no cabecote ou no gabinete: amplia com todos
-  os controles (FECHAR ou clique fora para sair).
+- **Clique** no corpo de um pedal, no cabecote ou no gabinete: ele vem para a
+  frente com todos os controles (clique fora para sair).
 - **Arraste** um pedal para mudar a ordem. A plaquinha **AMP** mostra onde o amp
   entra: pedais a esquerda dela vao antes dele.
-- **Remover:** botao REMOVER DA CADEIA (janela ampliada) ou solte o pedal fora do
-  board. **+ PEDAL** coloca de volta. Vale por preset (clique SALVAR no MENU).
+- **Remover:** arraste o pedal para cima ou para baixo, ou botao direito >
+  Excluir pedal da cadeia. **+ PEDAL** coloca de volta. Vale por preset (clique SALVAR no MENU).
 - Footswitch/LED liga e desliga; os knobs pequenos tambem ajustam direto.
 - **GATE** (botao) liga/desliga o noise gate; e salvo em cada preset.

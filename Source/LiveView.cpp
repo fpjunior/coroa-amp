@@ -158,10 +158,11 @@ const std::vector<KnobSpot>& knobsFor (int kind)
 
 // Um pedal do board: imagem 600x820, knobs, LED e footswitch. Clicar no corpo
 // amplia; arrastar muda a ordem (ou tira do board, soltando fora).
-class LivePedal final : public juce::Component, public MidiTargets
+class LivePedal final : public juce::Component, public MidiTargets, public RemovablePedal
 {
 public:
-    std::function<void()> onOpen, onDrop;
+    std::function<void()> onOpen, onDrop, onRemove;
+    std::function<void()> remover (juce::Component*) override { return onRemove; }
     std::function<void (int, int)> onDrag;
 
     LivePedal (CoroaAmpProcessor& p, int k) : processor (p), kind (k)
@@ -425,72 +426,56 @@ struct LiveView::Switch final : juce::Component
     }
 };
 
-// Bloco ampliado por cima do board, com a tela completa dele.
-struct LiveView::Zoom final : juce::Component
+// Bloco ampliado: so ele, na frente do board escurecido. Clique fora para fechar.
+struct LiveView::Zoom final : juce::Component, RemovablePedal
 {
     std::unique_ptr<juce::Component> panel;
     float aspect = 1.0f;
-    juce::String title;
-    std::function<void()> onClose, onRemove, onToggle;
-    std::function<bool()> isLit;
-    juce::TextButton close { "FECHAR" }, remove { "REMOVER DA CADEIA" }, power;
+    bool pedal = false;
+    std::function<void()> onClose, onRemove;
+    juce::ComponentAnimator animator;
 
-    Zoom()
+    std::function<void()> remover (juce::Component* clicked) override
     {
-        for (auto* b : { &close, &remove, &power })
-            addAndMakeVisible (b);
-        close.onClick = [this] { onClose(); };
-        remove.onClick = [this] { onRemove(); };
-        power.onClick = [this] { onToggle(); };
+        return clicked != this ? onRemove : std::function<void()>();
     }
 
-    void update()
+    juce::Rectangle<int> target() const
     {
-        const bool lit = isLit();
-        power.setButtonText (lit ? "LIGADO" : "DESLIGADO");
-        power.setToggleState (lit, juce::dontSendNotification);
-        panel->repaint();
+        const auto space = getLocalBounds().reduced (30, 16);
+        const float height = juce::jmin ((float) space.getHeight(), (float) space.getWidth() / aspect);
+        return juce::Rectangle<int> (juce::roundToInt (height * aspect), juce::roundToInt (height))
+                   .withCentre (space.getCentre());
     }
 
-    juce::Rectangle<int> card() const
+    // o bloco cresce a partir de onde estava no board
+    void open (juce::Rectangle<int> from)
     {
-        const auto space = getLocalBounds().reduced (30, 24);
-        const int height = juce::jmin (space.getHeight() - 60, juce::roundToInt ((float) (space.getWidth() - 40) / aspect));
-        const int width = juce::jmax (600, juce::roundToInt ((float) height * aspect) + 40);
-        return juce::Rectangle<int> (width, height + 60).withCentre (space.getCentre());
+        if (! isShowing() || from.isEmpty())
+            return;
+        panel->setBounds (from);
+        animator.animateComponent (panel.get(), target(), 1.0f, 170, false, 1.0, 0.0);
     }
 
     void resized() override
     {
         if (panel == nullptr)
             return;
-        auto r = card().reduced (12, 8);
-        auto top = r.removeFromTop (40);
-        close.setBounds (top.removeFromRight (90).reduced (0, 4));
-        top.removeFromRight (8);
-        if (remove.isVisible())
-        {
-            remove.setBounds (top.removeFromRight (170).reduced (0, 4));
-            top.removeFromRight (8);
-        }
-        power.setBounds (top.removeFromRight (110).reduced (0, 4));
-        panel->setBounds (r);
+        animator.cancelAllAnimations (false);
+        panel->setBounds (target());
     }
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colours::black.withAlpha (0.66f));
-        const auto r = card().toFloat();
-        g.setColour (juce::Colour (0xff14231a));
-        g.fillRoundedRectangle (r, 14.0f);
-        g.setColour (goldDim);
-        g.drawRoundedRectangle (r, 14.0f, 1.5f);
-        text (g, title, r.withHeight (56.0f).reduced (18.0f, 0.0f), 19.0f, cream, juce::Justification::centredLeft);
+        g.fillAll (juce::Colours::black.withAlpha (0.62f));
+        if (pedal)
+            juce::DropShadow (juce::Colours::black.withAlpha (0.8f), 44, { 0, 14 })
+                .drawForRectangle (g, panel->getBounds().reduced (16));
     }
 
     void mouseDown (const juce::MouseEvent& e) override
     {
-        if (! e.mods.isPopupMenu() && ! card().contains (e.getPosition()))
+        if (! e.mods.isPopupMenu())
             onClose();
     }
 };
@@ -508,6 +493,7 @@ LiveView::LiveView (CoroaAmpProcessor& p, Actions a) : processor (p), actions (s
         pedal->onOpen = [this, k] { openZoom (blockOfKind[k]); };
         pedal->onDrag = [this, k] (int dx, int dy) { dragPedal (k, dx, dy); };
         pedal->onDrop = [this, k] { dropPedal (k); };
+        pedal->onRemove = removeLater (blockOfKind[k]);
         pedal->setPopupParent (this);
         addChildComponent (*pedal);
     }
@@ -622,6 +608,13 @@ std::vector<int> LiveView::shownKinds() const
     return kinds;
 }
 
+// puxado bem para cima ou para baixo
+bool LiveView::draggedAway (int kind) const
+{
+    const auto& pedal = *pedals[(size_t) kind];
+    return std::abs (pedal.getY() - dragHome.y) > pedal.getHeight() * 3 / 10;
+}
+
 void LiveView::dragPedal (int kind, int dx, int dy)
 {
     animator.cancelAnimation (pedals[(size_t) kind].get(), false);
@@ -639,10 +632,15 @@ void LiveView::dragPedal (int kind, int dx, int dy)
     // a posicao e decidida pelo centro do pedal arrastado em relacao aos outros
     auto next = order;
     next.erase (std::remove (next.begin(), next.end(), kind), next.end());
-    size_t at = 0;
-    while (at < next.size() && pedals[(size_t) next[at]]->getBounds().getCentreX() < pedal.getBounds().getCentreX())
-        ++at;
-    next.insert (next.begin() + (long) at, kind);
+    const bool away = draggedAway (kind); // os outros ja fecham o espaco
+    pedal.setAlpha (away ? 0.45f : 1.0f);
+    if (! away)
+    {
+        size_t at = 0;
+        while (at < next.size() && pedals[(size_t) next[at]]->getBounds().getCentreX() < pedal.getBounds().getCentreX())
+            ++at;
+        next.insert (next.begin() + (long) at, kind);
+    }
     if (next != dragOrder)
     {
         dragOrder = next;
@@ -655,10 +653,11 @@ void LiveView::dropPedal (int kind)
 {
     if (dragKind != kind)
         return;
-    const auto centre = pedals[(size_t) kind]->getBounds().getCentre();
+    const bool away = draggedAway (kind);
     const auto order = dragOrder;
+    pedals[(size_t) kind]->setAlpha (1.0f);
     dragKind = -1;
-    if (! boardArea.expanded (0, 12).contains (centre)) // solto fora do board
+    if (away)
         setRemoved (blockOfKind[kind], true);
     else
     {
@@ -677,35 +676,49 @@ void LiveView::dropPedal (int kind)
     repaint (boardArea);
 }
 
+std::function<void()> LiveView::removeLater (int block)
+{
+    return [safe = juce::Component::SafePointer<LiveView> (this), block]
+    {
+        juce::MessageManager::callAsync ([safe, block]
+        {
+            if (safe == nullptr)
+                return;
+            safe->closeZoom();
+            safe->setRemoved (block, true);
+            safe->refresh (0.0f);
+        });
+    };
+}
+
 void LiveView::openZoom (int block)
 {
     closeZoom();
     auto box = std::make_unique<Zoom>();
     box->panel = actions.zoom (block, box->aspect);
-    const int kind = block == CoroaAmpProcessor::compBlock ? comp : block == CoroaAmpProcessor::driveBlock ? drive
-                   : block == CoroaAmpProcessor::modBlock ? mod : block == CoroaAmpProcessor::delayBlock ? delay
-                   : block == CoroaAmpProcessor::reverbBlock ? reverb : -1;
-    const char* id = kind >= 0 ? onIds[kind] : block < 0 ? "cabOn" : "ampOn";
-    box->title = kind >= 0 ? pedalNames[kind] : block < 0 ? "GABINETE" : "CABECOTE";
-    box->remove.setVisible (kind >= 0);
-    box->isLit = [this, id] { return isOn (id); };
-    box->onToggle = [this, id] { toggle (id); refresh (0.0f); };
-    // fecha depois do clique terminar: o proprio botao esta dentro da janela
-    auto later = [this] (std::function<void (LiveView&)> action)
+    juce::Rectangle<int> from = block == CoroaAmpProcessor::ampBlock ? ampThumb : block < 0 ? cabThumb : juce::Rectangle<int>();
+    for (int k = 0; k < 5; ++k)
+        if (blockOfKind[k] == block)
+        {
+            box->pedal = true;
+            box->onRemove = removeLater (block);
+            from = pedals[(size_t) k]->getBounds();
+        }
+    // fecha depois do clique terminar
+    box->onClose = [safe = juce::Component::SafePointer<LiveView> (this)]
     {
-        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<LiveView> (this), action]
+        juce::MessageManager::callAsync ([safe]
         {
             if (safe != nullptr)
-                action (*safe);
+                safe->closeZoom();
         });
     };
-    box->onClose = [later] { later ([] (LiveView& v) { v.closeZoom(); }); };
-    box->onRemove = [later, block] { later ([block] (LiveView& v) { v.setRemoved (block, true); v.closeZoom(); v.refresh (0.0f); }); };
     zoomBox = std::move (box);
     addAndMakeVisible (*zoomBox);
     zoomBox->addAndMakeVisible (*zoomBox->panel);
-    zoomBox->setBounds (getLocalBounds().withTrimmedTop (header.getHeight()).withTrimmedBottom (footer.getHeight()));
-    zoomBox->update();
+    const auto area = getLocalBounds().withTrimmedTop (header.getHeight()).withTrimmedBottom (footer.getHeight());
+    zoomBox->setBounds (area);
+    zoomBox->open (from - area.getPosition());
 }
 
 void LiveView::closeZoom() { zoomBox.reset(); }
@@ -758,7 +771,7 @@ void LiveView::refresh (float pitch)
     if (zoomBox != nullptr)
     {
         zoomBox->toFront (false);
-        zoomBox->update();
+        zoomBox->panel->repaint();
     }
 
     juce::String now;
@@ -1156,6 +1169,15 @@ void LiveView::paintWiring (juce::Graphics& g)
                               + pedals[(size_t) k]->subtitle(), tape.toNearestInt().reduced (5, 0),
                           juce::Justification::centred, 1, 0.75f);
     }
+    if (dragKind >= 0 && draggedAway (dragKind))
+    {
+        const auto hint = juce::Rectangle<float> (240.0f, 28.0f)
+                              .withCentre ({ (float) boardArea.getCentreX(), (float) boardArea.getY() + 34.0f });
+        g.setColour (juce::Colour (0xffb23a2e));
+        g.fillRoundedRectangle (hint, 6.0f);
+        text (g, "SOLTE PARA REMOVER", hint, 14.0f, cream);
+    }
+
     // plaquinha do AMP entre os pedais (antes = vai na entrada dele)
     if (! kinds.empty())
     {

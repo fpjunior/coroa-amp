@@ -8,3 +8,10 @@ struct MidiTargets
     virtual ~MidiTargets() = default;
     virtual juce::String midiTargetAt (juce::Point<float>) const = 0;
 };
+
+// Pedal do Modo Live que pode sair da cadeia pelo menu do botao direito.
+struct RemovablePedal
+{
+    virtual ~RemovablePedal() = default;
+    virtual std::function<void()> remover (juce::Component* clicked) = 0; // vazio = nao se aplica
+};

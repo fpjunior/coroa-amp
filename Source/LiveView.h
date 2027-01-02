@@ -36,8 +36,10 @@ private:
     std::vector<int> shownKinds() const; // pedais no board, na ordem da cadeia
     bool isRemoved (int block) const;
     void setRemoved (int block, bool);
+    std::function<void()> removeLater (int block); // seguro para chamar de um menu
     void restoreMenu();
     void dragPedal (int kind, int dx, int dy);
+    bool draggedAway (int kind) const;
     void dropPedal (int kind);
     void paintBoard (juce::Graphics&);
     void paintWiring (juce::Graphics&);
