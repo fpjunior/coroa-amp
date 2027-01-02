@@ -244,6 +244,188 @@ juce::Rectangle<int> onAmp (juce::Rectangle<float> amp, float x, float y, float 
     const float s = amp.getWidth() / 1040.0f;
     return juce::Rectangle<float> (amp.getX() + x * s, amp.getY() + y * s, w * s, h * s).toNearestInt();
 }
+
+std::unique_ptr<PedalPanel> makeCompPanel (CoroaAmpProcessor& processor)
+{
+    return std::make_unique<PedalPanel> (processor, art (ArtData::pedal_comp_png, ArtData::pedal_comp_pngSize),
+        "COMP", juce::Colour (0xffffc9c4), "compOn", std::vector<PedalPanel::Knob> {
+            { "compSustain", "SUSTAIN", 162, 142 }, { "compLevel", "LEVEL", 438, 142 },
+            { "compAttack", "ATTACK", 162, 372 }, { "compBlend", "BLEND", 438, 372 } });
+}
+
+std::unique_ptr<PedalPanel> makeDrivePanel (CoroaAmpProcessor& processor)
+{
+    auto panel = std::make_unique<PedalPanel> (processor, art (ArtData::pedal_drive_png, ArtData::pedal_drive_pngSize),
+        "DRIVE", juce::Colour (0xffffd27a), "driveOn", std::vector<PedalPanel::Knob> {
+            { "drive", "DRIVE", 162, 160 }, { "driveLevel", "LEVEL", 438, 160 }, { "driveTone", "TONE", 300, 330 } });
+    panel->setTypes ("driveType",
+        { { "BOOST", 1, "BOOST" }, { "DRIVE", 0, "DRIVE" }, { "DIST", 2, "GAIN" }, { "FUZZ", 3, "FUZZ" } },
+        [&processor] (int type) { processor.selectDriveType (type); });
+    return panel;
+}
+
+void setupKnob (juce::Slider& s, const char* id, juce::Component* popupParent)
+{
+    s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    s.setPopupDisplayEnabled (true, true, popupParent);
+    s.getProperties().set ("midi", id);
+}
+
+// Cabecote ampliado (Modo Live): knobs, modelo e captura.
+struct AmpZoom final : juce::Component, private juce::Timer
+{
+    CoroaAmpProcessor& processor;
+    const juce::Image image = art (ArtData::amp_png, ArtData::amp_pngSize);
+    static constexpr int count = 7;
+    const char* const ids[count] = { "ampGain", "bass", "mid", "treble", "presence", "outputGain", "cut" };
+    const char* const names[count] = { "GAIN", "BASS", "MID", "TREBLE", "PRESENCE", "MASTER", "CUT" };
+    std::array<juce::Slider, count> knobs;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, count> attachments;
+    juce::ComboBox model;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modelAttachment;
+    juce::TextButton load { "Carregar captura" };
+
+    AmpZoom (CoroaAmpProcessor& p, std::function<void()> loadCapture) : processor (p)
+    {
+        for (size_t i = 0; i < count; ++i)
+        {
+            setupKnob (knobs[i], ids[i], this);
+            addAndMakeVisible (knobs[i]);
+            attachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (processor.apvts, ids[i], knobs[i]);
+        }
+        model.addItemList ({ "Captura", "Top Boost", "Clean Boutique", "Brit Chime" }, 1);
+        addAndMakeVisible (model);
+        modelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processor.apvts, "ampModel", model);
+        load.onClick = std::move (loadCapture);
+        addAndMakeVisible (load);
+        startTimerHz (4);
+    }
+
+    bool topBoost() const { return juce::roundToInt (processor.apvts.getRawParameterValue ("ampModel")->load()) == 1; }
+    juce::Rectangle<float> head() const { return fit (getLocalBounds().withTrimmedBottom (46), 1040.0f, 484.0f); }
+    void timerCallback() override { knobs[6].setVisible (topBoost()); repaint(); }
+
+    void resized() override
+    {
+        auto panel = onAmp (head(), 180, 312, 540, 108);
+        const int column = panel.getWidth() / 6;
+        for (size_t i = 0; i < 6; ++i)
+        {
+            auto col = panel.removeFromLeft (column);
+            col.removeFromTop (16);
+            const int k = juce::jmin (col.getWidth(), col.getHeight(), 84);
+            knobs[i].setBounds (col.withSizeKeepingCentre (k, k));
+        }
+        auto row = getLocalBounds().removeFromBottom (40).reduced (10, 5);
+        model.setBounds (row.removeFromLeft (170));
+        row.removeFromLeft (10);
+        load.setBounds (row.removeFromLeft (150));
+        knobs[6].setBounds (row.removeFromRight (36));
+        knobs[6].setVisible (topBoost());
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (image, head());
+        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.setColour (juce::Colour (0xff241a08));
+        for (size_t i = 0; i < 6; ++i)
+            g.drawText (names[i], knobs[i].getBounds().withHeight (16).translated (0, -15).expanded (10, 0),
+                        juce::Justification::centred);
+        g.setColour (cream);
+        const auto file = processor.getCaptureFile();
+        auto row = getLocalBounds().removeFromBottom (40).reduced (10, 5).withTrimmedLeft (340).withTrimmedRight (90);
+        g.drawFittedText (file == juce::File() ? juce::String ("Amp embutido")
+                                               : (file.existsAsFile() ? "" : "NAO ENCONTRADO: ") + file.getFileNameWithoutExtension(),
+                          row, juce::Justification::centred, 1);
+        if (knobs[6].isVisible())
+            g.drawText ("CUT", knobs[6].getBounds().translated (-40, 0), juce::Justification::centred);
+    }
+};
+
+// Gabinete ampliado (Modo Live): escolha da caixa / IR e CAB MIX.
+struct CabZoom final : juce::Component, private juce::Timer
+{
+    CoroaAmpProcessor& processor;
+    const juce::Image image = art (ArtData::cab_png, ArtData::cab_pngSize);
+    juce::ComboBox box;
+    juce::TextButton load { "Carregar IR" };
+    juce::Slider mix;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> mixAttachment;
+    juce::Array<juce::File> files;
+    juce::String signature;
+
+    CabZoom (CoroaAmpProcessor& p, std::function<void()> loadIR) : processor (p)
+    {
+        setupKnob (mix, "cabMix", this);
+        mixAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (processor.apvts, "cabMix", mix);
+        load.onClick = std::move (loadIR);
+        box.onChange = [this]
+        {
+            const int id = box.getSelectedId();
+            const auto irs = CoroaAmpProcessor::embeddedIRs();
+            if (id == 1)
+                processor.clearCabIR();
+            else if (id >= 100 && id - 100 < files.size())
+                processor.loadCabIR (files[id - 100]);
+            else if (id >= 2 && id - 2 < irs.size())
+                processor.useEmbeddedIR (irs[id - 2]);
+        };
+        for (juce::Component* c : { (juce::Component*) &box, (juce::Component*) &load, (juce::Component*) &mix })
+            addAndMakeVisible (c);
+        timerCallback();
+        startTimer (1000);
+    }
+
+    void timerCallback() override
+    {
+        if (box.isPopupActive())
+            return;
+        const auto irs = CoroaAmpProcessor::embeddedIRs();
+        const auto choice = processor.getCabChoice();
+        const bool userFile = choice.isNotEmpty() && ! choice.startsWith ("embutido:");
+        files = CoroaAmpProcessor::irFiles();
+        if (userFile)
+            files.addIfNotAlreadyThere (processor.getCabIRFile());
+        juce::String now = irs.joinIntoString ("|");
+        for (const auto& f : files)
+            now << "|" << f.getFullPathName();
+        if (now != signature || box.getNumItems() == 0)
+        {
+            signature = now;
+            box.clear (juce::dontSendNotification);
+            box.addItem ("Caixa simples", 1);
+            for (int i = 0; i < irs.size(); ++i)
+                box.addItem (irs[i].upToLastOccurrenceOf (".", false, false), i + 2);
+            for (int i = 0; i < files.size(); ++i)
+                box.addItem (files[i].getFileNameWithoutExtension(), i + 100);
+        }
+        box.setSelectedId (userFile ? files.indexOf (processor.getCabIRFile()) + 100 : choice.isEmpty() ? 1
+                             : irs.indexOf (choice.fromFirstOccurrenceOf (":", false, false)) + 2,
+                           juce::dontSendNotification);
+    }
+
+    void resized() override
+    {
+        auto row = getLocalBounds().removeFromBottom (52).reduced (10, 2);
+        load.setBounds (row.removeFromLeft (130).withSizeKeepingCentre (130, 30));
+        row.removeFromLeft (10);
+        mix.setBounds (row.removeFromRight (48));
+        row.removeFromRight (80);
+        box.setBounds (row.withSizeKeepingCentre (row.getWidth(), 30));
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (image, fit (getLocalBounds().withTrimmedBottom (54), (float) image.getWidth(), (float) image.getHeight()));
+        g.setColour (cream);
+        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.drawText ("CAB MIX", mix.getBounds().translated (-70, 0).withWidth (66), juce::Justification::centredRight);
+    }
+};
 } // namespace
 
 struct CoroaAmpEditor::Impl
@@ -442,16 +624,8 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     impl->delayPanel = std::make_unique<DelayPanel> (processor);
     impl->modPanel = std::make_unique<ModPanel> (processor);
     addChildComponent (*impl->modPanel);
-    impl->compPanel = std::make_unique<PedalPanel> (processor, art (ArtData::pedal_comp_png, ArtData::pedal_comp_pngSize),
-        "COMP", juce::Colour (0xffffc9c4), "compOn", std::vector<PedalPanel::Knob> {
-            { "compSustain", "SUSTAIN", 162, 142 }, { "compLevel", "LEVEL", 438, 142 },
-            { "compAttack", "ATTACK", 162, 372 }, { "compBlend", "BLEND", 438, 372 } });
-    impl->drivePanel = std::make_unique<PedalPanel> (processor, art (ArtData::pedal_drive_png, ArtData::pedal_drive_pngSize),
-        "DRIVE", juce::Colour (0xffffd27a), "driveOn", std::vector<PedalPanel::Knob> {
-            { "drive", "DRIVE", 162, 160 }, { "driveLevel", "LEVEL", 438, 160 }, { "driveTone", "TONE", 300, 330 } });
-    impl->drivePanel->setTypes ("driveType",
-        { { "BOOST", 1, "BOOST" }, { "DRIVE", 0, "DRIVE" }, { "DIST", 2, "GAIN" }, { "FUZZ", 3, "FUZZ" } },
-        [this] (int type) { processor.selectDriveType (type); });
+    impl->compPanel = makeCompPanel (processor);
+    impl->drivePanel = makeDrivePanel (processor);
     addChildComponent (*impl->compPanel);
     impl->reverbPanel = std::make_unique<ReverbPanel> (processor);
     addChildComponent (*impl->delayPanel);
@@ -1142,18 +1316,21 @@ void CoroaAmpEditor::setLive (bool shouldBeLive)
                     });
             };
             actions.studio = [this] { setLive (false); };
-            actions.edit = [this] (int block)
+            actions.zoom = [this] (int block, float& aspect) -> std::unique_ptr<juce::Component>
             {
-                auto target = View::cab;
-                for (int v = 1; v < 8; ++v)
-                    if (block >= 0 && blockOfView[v] == block)
-                    {
-                        target = (View) v;
-                        break;
-                    }
-                processor.tuning = false;
-                setLive (false);
-                showView (target);
+                aspect = 600.0f / 820.0f;
+                switch (block)
+                {
+                    case CoroaAmpProcessor::compBlock:  return makeCompPanel (processor);
+                    case CoroaAmpProcessor::driveBlock: return makeDrivePanel (processor);
+                    case CoroaAmpProcessor::modBlock:   return std::make_unique<ModPanel> (processor);
+                    case CoroaAmpProcessor::delayBlock:  aspect = 960.0f / 820.0f; return std::make_unique<DelayPanel> (processor);
+                    case CoroaAmpProcessor::reverbBlock: aspect = 960.0f / 820.0f; return std::make_unique<ReverbPanel> (processor);
+                    case CoroaAmpProcessor::ampBlock:    aspect = 1040.0f / 580.0f;
+                        return std::make_unique<AmpZoom> (processor, [this] { chooseFile (true); });
+                    default: aspect = 891.0f / 700.0f;
+                        return std::make_unique<CabZoom> (processor, [this] { chooseFile (false); });
+                }
             };
             impl->live = std::make_unique<LiveView> (processor, std::move (actions));
             addChildComponent (*impl->live);

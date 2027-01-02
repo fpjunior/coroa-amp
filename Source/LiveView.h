@@ -14,7 +14,8 @@ public:
     {
         std::function<void (int)> stepPreset;        // -1 / +1
         std::function<void()> presets, menu, studio; // listas e volta ao STUDIO
-        std::function<void (int)> edit;              // bloco: abre no STUDIO (-1 = caixa)
+        // tela completa de um bloco para ampliar (-1 = caixa), com a proporcao dela
+        std::function<std::unique_ptr<juce::Component> (int, float& aspect)> zoom;
     };
 
     LiveView (CoroaAmpProcessor&, Actions);
@@ -22,13 +23,24 @@ public:
     void refresh (float pitch); // chamado pelo timer do editor
     void paint (juce::Graphics&) override;
     void resized() override;
-    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void openZoom (int block); // -1 = caixa
+    void closeZoom();
 
 private:
     struct Key;  // botao pintado (com LED opcional)
     struct Tuner;
-    void layoutPedals();
+    struct Zoom;
+    struct Switch; // chave de alavanca (cabecote e gabinete)
+    void layoutPedals (bool animate = false);
+    std::vector<int> shownKinds() const; // pedais no board, na ordem da cadeia
+    bool isRemoved (int block) const;
+    void setRemoved (int block, bool);
+    void restoreMenu();
+    void dragPedal (int kind, int dx, int dy);
+    void dropPedal (int kind);
     void paintBoard (juce::Graphics&);
+    void paintWiring (juce::Graphics&);
     bool isOn (const char* id) const;
     void toggle (const char* id);
 
@@ -36,12 +48,18 @@ private:
     Actions actions;
     juce::Image logo, amp, cab, board; // board: fundo desenhado uma vez por tamanho
     std::array<std::unique_ptr<LivePedal>, 5> pedals;
-    std::unique_ptr<Key> prev, next, preset, tap, menu, studio, live, ampKey, cabKey, tuner, tempo, footPreset;
+    std::unique_ptr<Key> preset, tap, menu, modeSwitch, tuner, tempo, restore;
+    std::unique_ptr<Switch> ampKey, cabKey;
     std::unique_ptr<Tuner> tunerBox;
+    std::unique_ptr<Zoom> zoomBox;
+    juce::ComponentAnimator animator;
+    int dragKind = -1;
+    juce::Point<int> dragHome;
+    std::vector<int> dragOrder; // pedais na ordem em que cairiam
     juce::Slider input, gate, volume;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> inputA, gateA;
     std::unique_ptr<Key> gateKey;
-    juce::Rectangle<int> header, strip, boardArea, footer, ampThumb, cabThumb, meterArea;
+    juce::Rectangle<int> header, strip, boardArea, footer, ampThumb, cabThumb, meterArea, tabArea, presetLine;
     juce::String status;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LiveView)
 };
