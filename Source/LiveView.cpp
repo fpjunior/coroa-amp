@@ -17,36 +17,6 @@ void text (juce::Graphics& g, const juce::String& t, juce::Rectangle<float> area
     g.drawText (t, area, where, false);
 }
 
-// Imagens largas (960) viram 600 juntando fatias: {inicio, largura}
-juce::Image narrow (const juce::Image& source, std::initializer_list<std::pair<int, int>> slices)
-{
-    juce::Image result (juce::Image::ARGB, 600, 820, true);
-    juce::Graphics g (result);
-    int x = 0;
-    for (const auto& [from, width] : slices)
-    {
-        g.drawImage (source, x, 0, width, 820, from, 0, width, 820);
-        x += width;
-    }
-    return result;
-}
-
-// Delay: metade esquerda + metade direita (um footswitch cada), emendadas com transicao
-juce::Image joined (const juce::Image& source)
-{
-    auto result = narrow (source, { { 0, 600 } });
-    const auto right = narrow (source, { { 360, 600 } });
-    juce::Image::BitmapData to (result, juce::Image::BitmapData::readWrite);
-    const juce::Image::BitmapData from (right, juce::Image::BitmapData::readOnly);
-    for (int y = 0; y < 820; ++y)
-        for (int x = 285; x < 600; ++x)
-        {
-            const float mix = juce::jmin (1.0f, (float) (x - 285) / 30.0f);
-            to.setPixelColour (x, y, to.getPixelColour (x, y).interpolatedWith (from.getPixelColour (x, y), mix));
-        }
-    return result;
-}
-
 enum Kind { comp, drive, mod, delay, reverb };
 constexpr int blockOfKind[] = { CoroaAmpProcessor::compBlock, CoroaAmpProcessor::driveBlock, CoroaAmpProcessor::modBlock,
                                 CoroaAmpProcessor::delayBlock, CoroaAmpProcessor::reverbBlock };
@@ -140,20 +110,50 @@ struct LiveView::Tuner final : juce::Component
 namespace
 {
 // knob desenhado no pedal pequeno: parametro, nome, centro e diametro (imagem 600x820)
-struct KnobSpot { const char* id; const char* name; float x, y, size; };
+// Medidas em pixels da imagem de referencia do pedalboard (live_board.png comeca em 38,22).
+const juce::Point<float> boardOrigin (38.0f, 22.0f);
+constexpr float boardW = 1494.0f, boardH = 712.0f;
+const juce::Rectangle<float> pedalRect[] = { { 128, 137, 181, 290 }, { 396, 137, 180, 290 }, { 668, 109, 235, 334 },
+                                             { 955, 139, 225, 289 }, { 1248, 136, 196, 292 } };
+const juce::Rectangle<float> footRect (379, 498, 814, 167);
+
+struct KnobSpot { const char* id; const char* name; float x, y, size, labelY; };
 const std::vector<KnobSpot>& knobsFor (int kind)
 {
     static const std::vector<KnobSpot> spots[] = {
-        { { "compSustain", "SUSTAIN", 165, 120, 170 }, { "compLevel", "LEVEL", 435, 120, 170 },
-          { "compAttack", "ATTACK", 165, 315, 170 }, { "compBlend", "BLEND", 435, 315, 170 } },
-        { { "drive", "DRIVE", 160, 130, 195 }, { "driveLevel", "LEVEL", 440, 130, 195 }, { "driveTone", "TONE", 300, 290, 195 } },
-        { { "Rate", "RATE", 150, 110, 165 }, { "Depth", "DEPTH", 450, 110, 165 }, { "Mix", "MIX", 300, 230, 165 } },
-        { { "delayTime", "TIME", 115, 120, 150 }, { "delayFeedback", "FEEDBK", 300, 120, 150 }, { "delayMix", "MIX", 485, 120, 150 },
-          { "delayTone", "TONE", 190, 300, 150 }, { "delayModDepth", "DEPTH", 410, 300, 150 } },
-        { { "reverbMix", "MIX", 93, 135, 128 }, { "reverbSize", "SIZE", 231, 135, 128 },
-          { "reverbTone", "TONE", 369, 135, 128 }, { "reverbPreDelay", "PRE", 507, 135, 128 } } };
+        { { "compSustain", "SUSTAIN", 44, 45, 48, 80 }, { "compLevel", "LEVEL", 134, 45, 48, 80 },
+          { "compAttack", "ATTACK", 44, 130, 48, 163 }, { "compBlend", "BLEND", 134, 130, 48, 163 } },
+        // o nome DRIVE ja esta pintado embaixo do knob do meio
+        { { "drive", "", 88, 115, 48, 0 }, { "driveLevel", "LEVEL", 132, 51, 48, 85 }, { "driveTone", "TONE", 45, 51, 48, 85 } },
+        { { "Rate", "RATE", 62, 51, 58, 96 }, { "Depth", "DEPTH", 174, 51, 58, 96 }, { "Mix", "MIX", 117, 110, 58, 149 } },
+        { { "delayTime", "TIME", 47, 52, 52, 86 }, { "delayFeedback", "FEEDBK", 124, 52, 52, 86 },
+          { "delayMix", "MIX", 199, 52, 52, 86 }, { "delayTone", "TONE", 47, 132, 52, 168 },
+          { "delayModDepth", "DEPTH", 124, 132, 52, 168 } },
+        { { "reverbMix", "MIX", 38, 56, 36, 82 }, { "reverbSize", "SIZE", 83, 56, 36, 82 },
+          { "reverbTone", "TONE", 127, 56, 36, 82 }, { "reverbPreDelay", "PRE", 171, 56, 36, 82 } } };
     return spots[kind];
 }
+
+// Knob recortado da referencia: a imagem fica parada (a luz nao gira) e o ponteiro anda.
+struct BoardKnobLook final : juce::LookAndFeel_V4
+{
+    juce::Image image;
+    juce::Colour mark;
+    float from = 0.2f, to = 0.9f;
+
+    void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float position,
+                           float startAngle, float endAngle, juce::Slider&) override
+    {
+        const auto r = juce::Rectangle<int> (x, y, width, height).toFloat().reduced (1.0f);
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (image, r);
+        const float angle = startAngle + position * (endAngle - startAngle), radius = r.getWidth() * 0.5f;
+        const auto c = r.getCentre();
+        g.setColour (mark);
+        g.drawLine ({ c.getPointOnCircumference (radius * from, angle), c.getPointOnCircumference (radius * to, angle) },
+                    juce::jmax (1.6f, radius * 0.11f));
+    }
+};
 }
 
 // Um pedal do board: imagem 600x820, knobs, LED e footswitch. Clicar no corpo
@@ -167,27 +167,35 @@ public:
 
     LivePedal (CoroaAmpProcessor& p, int k) : processor (p), kind (k)
     {
-        const char* data[] = { ArtData::pedal_comp_png, ArtData::pedal_drive_png, ArtData::pedal_mod_png,
-                               ArtData::pedal_delay_png, ArtData::pedal_reverb_png };
-        const int sizes[] = { ArtData::pedal_comp_pngSize, ArtData::pedal_drive_pngSize, ArtData::pedal_mod_pngSize,
-                              ArtData::pedal_delay_pngSize, ArtData::pedal_reverb_pngSize };
+        const char* data[] = { ArtData::live_comp_png, ArtData::live_drive_png, ArtData::live_mod_png,
+                               ArtData::live_delay_png, ArtData::live_reverb_png };
+        const int sizes[] = { ArtData::live_comp_pngSize, ArtData::live_drive_pngSize, ArtData::live_mod_pngSize,
+                              ArtData::live_delay_pngSize, ArtData::live_reverb_pngSize };
         image = art (data[k], sizes[k]);
-        if (k == delay)
-            image = joined (image);
-        if (k == reverb)
-            image = narrow (image, { { 0, 120 }, { 300, 360 }, { 840, 120 } });
+        look.image = k == delay ? art (ArtData::live_knob_gold_png, ArtData::live_knob_gold_pngSize)
+                   : k == reverb ? art (ArtData::live_knob_silver_png, ArtData::live_knob_silver_pngSize)
+                                 : art (ArtData::live_knob_black_png, ArtData::live_knob_black_pngSize);
+        look.mark = k == delay || k == reverb ? juce::Colour (0xff1b160c) : juce::Colour (0xfff4f1e6);
+        if (k == delay || k == reverb)
+            look.to = 0.75f;
         for (size_t i = 0; i < knobsFor (k).size(); ++i)
         {
             auto* s = knobs.add (new juce::Slider());
             s->setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
             s->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-            s->getProperties().set ("pedal", true);
+            s->setLookAndFeel (&look);
             addAndMakeVisible (s);
         }
         attachments.resize (knobsFor (k).size());
         for (size_t i = 0; i < knobsFor (k).size(); ++i)
             bound.add ({});
         refresh();
+    }
+
+    ~LivePedal() override
+    {
+        for (auto* s : knobs)
+            s->setLookAndFeel (nullptr);
     }
 
     void setPopupParent (juce::Component* parent)
@@ -249,7 +257,7 @@ public:
 
     void resized() override
     {
-        const float s = (float) getWidth() / 600.0f;
+        const float s = unit();
         const auto& spots = knobsFor (kind);
         for (size_t i = 0; i < spots.size(); ++i)
             knobs[(int) i]->setBounds (juce::Rectangle<float> (spots[i].size * s, spots[i].size * s)
@@ -258,17 +266,18 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const float s = (float) getWidth() / 600.0f;
-        auto at = [s] (float x, float y, float w, float h) { return juce::Rectangle<float> (x * s, y * s, w * s, h * s); };
+        const float s = unit();
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.setOpacity (1.0f);
         g.drawImage (image, getLocalBounds().toFloat());
-        if (! lit()) // desligado: pedal escurecido
+        if (! lit()) // desligado: um pouco mais escuro
         {
-            g.setColour (juce::Colours::black.withAlpha (0.32f));
-            g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2.0f), 34.0f * s);
+            g.setColour (juce::Colours::black.withAlpha (0.22f));
+            g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 11.0f * s);
         }
         for (const auto& k : knobsFor (kind))
-            text (g, k.name, at (k.x - 90, k.y + k.size * 0.47f, 180, 36), 32 * s, cream);
+            if (*k.name != 0)
+                text (g, k.name, scaled (k.x - 40, k.labelY - 8, 80, 16), (kind == reverb ? 11.0f : 13.0f) * s, cream);
 
         if (kind == mod)
         {
@@ -276,35 +285,28 @@ public:
             for (int i = 0; i < 4; ++i)
             {
                 const auto r = modeArea (i);
-                g.setColour (juce::Colours::black.withAlpha (modOnState (i) ? 0.6f : 0.3f));
-                g.fillRoundedRectangle (r, 9.0f * s);
-                g.setColour (i == edited ? gold : cream.withAlpha (0.3f));
-                g.drawRoundedRectangle (r, 9.0f * s, 2.5f * s);
-                g.setColour (modOnState (i) ? green : juce::Colour (0xff0b2a22));
-                g.fillEllipse (r.getX() + 12 * s, r.getCentreY() - 10 * s, 20 * s, 20 * s);
-                text (g, juce::String (mods[i]).toUpperCase(), r.withTrimmedLeft (36 * s), 30 * s, cream);
+                g.setColour (juce::Colour (0xff10251f).withAlpha (modOnState (i) ? 0.95f : 0.8f));
+                g.fillRoundedRectangle (r, 4.0f * s);
+                g.setColour (i == edited ? juce::Colour (0xffd8d56a) : cream.withAlpha (0.18f));
+                g.drawRoundedRectangle (r, 4.0f * s, 1.4f * s);
+                led (g, { r.getX() + 11 * s, r.getCentreY() }, 3.5f * s, modOnState (i), juce::Colour (0xff9dff6a));
+                text (g, juce::String (mods[i]).toUpperCase(), r.withTrimmedLeft (18 * s), 11.0f * s, cream);
             }
         }
-        const float nameY = kind == mod ? 486.0f : kind == comp ? 430.0f : kind == reverb ? 300.0f : 416.0f;
-        text (g, pedalNames[kind], at (20, nameY, 560, 84), (kind == comp ? 62.0f : kind == reverb ? 96.0f : 80.0f) * s, cream);
 
-        const float ledX = switchX();
-        const auto lamp = at (ledX - 18, 578, 36, 36);
-        const juce::Colour colours[] = { green, juce::Colour (0xffffa33c), juce::Colour (0xffffc23c),
-                                         juce::Colour (0xff5ab8ff), juce::Colour (0xffd68cff) };
-        if (lit())
-        {
-            g.setColour (colours[kind].withAlpha (0.35f));
-            g.fillEllipse (lamp.expanded (18 * s));
-        }
-        g.setColour (lit() ? colours[kind] : juce::Colour (0xff1c1410));
-        g.fillEllipse (lamp);
-        text (g, "LIGA", at (ledX - 90, 768, 180, 42), 34 * s, cream);
+        const juce::Colour colours[] = { juce::Colour (0xff5dff6e), juce::Colour (0xffffc04a), juce::Colour (0xffffb02e),
+                                         juce::Colour (0xff6cc4ff), juce::Colour (0xffd78cff) };
+        const float radius = (kind == mod ? 5.0f : 8.0f) * s;
+        led (g, { switchX() * s, ledY() * s }, radius, lit(), colours[kind]);
         if (hasTap())
+            led (g, { tapX() * s, ledY() * s }, radius, beat(), colours[kind]);
+        if (kind == reverb)
+            led (g, { 104 * s, 17 * s }, 3.0f * s, lit(), colours[kind]);
+        if (kind == mod || kind == delay)
         {
-            g.setColour (beat() ? juce::Colour (0xffe0745a) : juce::Colour (0xff3a1a14));
-            g.fillEllipse (at (tapX() - 13, 584, 26, 26));
-            text (g, "TAP", at (tapX() - 90, 768, 180, 42), 34 * s, cream);
+            const float y = kind == mod ? 316.0f : 270.0f;
+            text (g, "LIGA", scaled (switchX() - 40, y, 80, 14), 11.0f * s, cream);
+            text (g, "TAP", scaled (tapX() - 40, y, 80, 14), 11.0f * s, cream);
         }
     }
 
@@ -366,8 +368,39 @@ public:
 private:
     bool hasTap() const { return kind == mod || kind == delay; }
     bool modOnState (int i) const { return processor.apvts.getRawParameterValue (juce::String (mods[i]) + "On")->load() > 0.5f; }
-    float switchX() const { return kind == mod ? 170.0f : kind == delay ? 220.0f : 300.0f; }
-    float tapX() const { return kind == mod ? 430.0f : 380.0f; }
+    float unit() const { return (float) getWidth() / pedalRect[kind].getWidth(); }
+    float switchX() const
+    {
+        const float x[] = { 89, 88, 62, 47, 104 };
+        return x[kind];
+    }
+    float tapX() const { return kind == mod ? 174.0f : 197.0f; }
+    float switchY() const
+    {
+        const float y[] = { 251, 251, 289, 246, 249 };
+        return y[kind];
+    }
+    float ledY() const
+    {
+        const float y[] = { 209, 209, 253, 206, 209 };
+        return y[kind];
+    }
+    static void led (juce::Graphics& g, juce::Point<float> c, float radius, bool on, juce::Colour colour)
+    {
+        auto circle = [c] (float r) { return juce::Rectangle<float> (2 * r, 2 * r).withCentre (c); };
+        if (on)
+        {
+            g.setGradientFill (juce::ColourGradient (colour.withAlpha (0.65f), c.x, c.y,
+                                                     colour.withAlpha (0.0f), c.x + radius * 3.2f, c.y, true));
+            g.fillEllipse (circle (radius * 3.2f));
+        }
+        g.setColour (juce::Colour (0xff15110d));
+        g.fillEllipse (circle (radius * 1.15f));
+        g.setColour (on ? colour : colour.darker (2.6f));
+        g.fillEllipse (circle (radius * 0.85f));
+        g.setColour (juce::Colours::white.withAlpha (on ? 0.75f : 0.15f));
+        g.fillEllipse (circle (radius * 0.35f));
+    }
     bool beat() const
     {
         return hasTap() && std::fmod (juce::Time::getMillisecondCounterHiRes(),
@@ -375,15 +408,15 @@ private:
     }
     juce::Rectangle<float> scaled (float x, float y, float w, float h) const
     {
-        const float s = (float) getWidth() / 600.0f;
+        const float s = unit();
         return { x * s, y * s, w * s, h * s };
     }
     // LED e footswitch juntos
-    juce::Rectangle<float> switchArea() const { return scaled (switchX() - 75, 570, 150, 240); }
-    juce::Rectangle<float> tapArea() const { return scaled (tapX() - 75, 570, 150, 240); }
+    juce::Rectangle<float> switchArea() const { return scaled (switchX() - 30, ledY() - 10, 60, switchY() - ledY() + 40); }
+    juce::Rectangle<float> tapArea() const { return scaled (tapX() - 30, ledY() - 10, 60, switchY() - ledY() + 40); }
     juce::Rectangle<float> modeArea (int i) const
     {
-        return scaled (i % 2 == 0 ? 50.0f : 306.0f, i < 2 ? 350.0f : 414.0f, 244.0f, 56.0f);
+        return scaled (i % 2 == 0 ? 20.0f : 122.0f, i < 2 ? 156.0f : 178.0f, 94.0f, 20.0f);
     }
     void flip (const juce::String& id)
     {
@@ -399,6 +432,7 @@ private:
     CoroaAmpProcessor& processor;
     const int kind;
     juce::Image image;
+    BoardKnobLook look; // antes dos knobs: precisa viver mais que eles
     juce::OwnedArray<juce::Slider> knobs;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> attachments;
     juce::StringArray bound;
@@ -423,6 +457,147 @@ struct LiveView::Switch final : juce::Component
         if (lit)
             placed = juce::AffineTransform::verticalFlip ((float) lever.getHeight()).followedBy (placed);
         g.drawImageTransformed (lever, placed);
+    }
+};
+
+// Cenas no proprio board: botoes A-E ou o desenho de um controlador de pe
+// (A B [numero] C D, com E = A+B e F = C+D, como no Chocolate MIDI).
+struct LiveView::Scenes final : juce::Component, MidiTargets
+{
+    CoroaAmpProcessor& processor;
+    juce::StringArray names;
+    bool footswitch = false, tuning = false;
+    int current = -1, number = 0;
+
+    Scenes (CoroaAmpProcessor& p, juce::StringArray n) : processor (p), names (std::move (n)) {}
+
+    static constexpr int count = 6; // cinco cenas e o afinador
+    juce::String label (int i) const
+    {
+        return juce::String::charToString ((juce::juce_wchar) ('A' + i)) + "  " + (i < 5 ? names[i] : juce::String ("AFINADOR"));
+    }
+    bool active (int i) const { return i < 5 ? i == current : tuning; }
+
+    const juce::Image foot = art (ArtData::live_foot_png, ArtData::live_foot_pngSize);
+
+    // chaves 1-4 do controlador -> cena; entre os pares: DRIVE (1+2) e afinador (3+4)
+    static constexpr int sceneOfSwitch[] = { 0, 1, 4, 3 };
+    static constexpr float switchX[] = { 68.0f, 287.0f, 523.0f, 743.0f };
+
+    float unit() const { return (float) getWidth() / footRect.getWidth(); }
+
+    juce::Rectangle<float> area (int i) const // indices: 0-4 cenas, 5 afinador
+    {
+        const float s = unit();
+        if (! footswitch)
+        {
+            const auto row = getLocalBounds().toFloat().withSizeKeepingCentre ((float) getWidth(), 44.0f);
+            const float w = row.getWidth() / (float) count;
+            return { row.getX() + w * (float) i + 4.0f, row.getY() + 4.0f, w - 8.0f, row.getHeight() - 8.0f };
+        }
+        for (int n = 0; n < 4; ++n)
+            if (sceneOfSwitch[n] == i)
+                return { (switchX[n] - 52.0f) * s, 45.0f * s, 104.0f * s, 118.0f * s };
+        return { (i == 2 ? 142.0f : 594.0f) * s, 55.0f * s, 74.0f * s, 60.0f * s };
+    }
+
+    int indexAt (juce::Point<float> p) const
+    {
+        for (int i = 0; i < count; ++i)
+            if (area (i).contains (p))
+                return i;
+        return -1;
+    }
+
+    static juce::String target (int i) { return i < 0 ? juce::String() : i < 5 ? "scene:" + juce::String (i) : juce::String ("tuner"); }
+    juce::String midiTargetAt (juce::Point<float> p) const override { return target (indexAt (p)); }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const int i = e.mods.isPopupMenu() ? -1 : indexAt (e.position);
+        if (i < 0)
+            return;
+        if (i < 5)
+            processor.applyScene (i);
+        else
+            processor.tuning = ! processor.tuning.load();
+        current = processor.getCurrentScene();
+        tuning = processor.tuning.load();
+        repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        if (footswitch)
+        {
+            paintController (g);
+            return;
+        }
+        for (int i = 0; i < count; ++i)
+        {
+            const auto r = area (i);
+            g.setColour (active (i) ? gold : panel);
+            g.fillRoundedRectangle (r, 8.0f);
+            g.setColour (active (i) ? cream : goldDim);
+            g.drawRoundedRectangle (r, 8.0f, 1.4f);
+            text (g, label (i), r, juce::jmin (15.0f, r.getWidth() * 0.12f), active (i) ? dark : cream);
+        }
+    }
+
+    // digito de sete segmentos, inclinado como o do mostrador
+    static void drawDigit (juce::Graphics& g, int digit, float x, float y)
+    {
+        const int lit[] = { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f };
+        const float w = 18.0f, h = 34.0f, th = 4.2f;
+        const juce::Rectangle<float> segments[] = {
+            { x + 1, y, w - 2, th }, { x + w - th, y + 1, th, h / 2 - 1 }, { x + w - th, y + h / 2, th, h / 2 - 1 },
+            { x + 1, y + h - th, w - 2, th }, { x, y + h / 2, th, h / 2 - 1 }, { x, y + 1, th, h / 2 - 1 },
+            { x + 1, y + h / 2 - th / 2, w - 2, th } };
+        const auto lean = juce::AffineTransform::shear (-0.12f, 0.0f).translated (0.12f * (y + h * 0.5f), 0.0f);
+        for (int n = 0; n < 7; ++n)
+        {
+            juce::Path bar;
+            bar.addRoundedRectangle (segments[n], 1.6f);
+            g.setColour ((lit[digit] >> n & 1) != 0 ? juce::Colour (0xffe4efff) : juce::Colour (0xff131d36));
+            g.fillPath (bar, lean);
+        }
+    }
+
+    void paintController (juce::Graphics& g)
+    {
+        const auto blue = juce::Colour (0xff4d8dff), silk = juce::Colour (0xffe4e4e4);
+        g.addTransform (juce::AffineTransform::scale (unit())); // pixels da referencia
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.setOpacity (1.0f);
+        g.drawImageAt (foot, 0, 0);
+
+        text (g, "PEDAL", { 590.0f, 7.0f, 64.0f, 16.0f }, 12.0f, silk);
+        text (g, "COROA", { 690.0f, 11.0f, 104.0f, 28.0f }, 27.0f, silk);
+        text (g, "HOST", { 152.0f, 94.0f, 54.0f, 14.0f }, 11.5f, silk);
+
+        auto ring = [&g, blue] (float x)
+        {
+            const juce::Rectangle<float> r (x - 31.0f, 51.0f, 62.0f, 62.0f);
+            g.setColour (blue.withAlpha (0.9f));
+            g.drawEllipse (r, 2.4f);
+            g.setColour (blue.withAlpha (0.25f));
+            g.drawEllipse (r.expanded (4.0f), 5.0f);
+        };
+        for (int n = 0; n < 4; ++n)
+            if (current == sceneOfSwitch[n] || (current == 2 && n < 2)) // DRIVE = 1+2
+                ring (switchX[n]);
+        if (tuning)
+        {
+            g.setColour (blue.withAlpha (0.4f));
+            g.fillEllipse (620.0f, 71.0f, 22.0f, 22.0f);
+            g.setColour (juce::Colour (0xffd6e6ff));
+            g.fillEllipse (626.5f, 77.5f, 9.0f, 9.0f);
+        }
+
+        const int shown = juce::jlimit (0, 999, number); // numero do preset
+        drawDigit (g, shown / 100, 374.0f, 66.0f);
+        drawDigit (g, shown / 10 % 10, 398.0f, 66.0f);
+        drawDigit (g, shown % 10, 422.0f, 66.0f);
     }
 };
 
@@ -528,6 +703,20 @@ LiveView::LiveView (CoroaAmpProcessor& p, Actions a) : processor (p), actions (s
     };
     lever (ampKey, "ampOn");
     lever (cabKey, "cabOn");
+
+    footswitch = processor.footswitchView();
+    sceneBar = std::make_unique<Scenes> (processor, actions.sceneNames);
+    sceneBar->footswitch = footswitch;
+    addAndMakeVisible (*sceneBar);
+    key (sceneStyle, footswitch ? "BOTOES" : "CHOCOLATE", {}, [this]
+    {
+        footswitch = ! footswitch;
+        processor.setFootswitchView (footswitch);
+        sceneBar->footswitch = footswitch;
+        sceneStyle->label = footswitch ? "BOTOES" : "CHOCOLATE";
+        resized();
+        repaint();
+    });
 
     tunerBox = std::make_unique<Tuner>();
     tunerBox->onClick = [this] { processor.tuning = false; };
@@ -739,6 +928,13 @@ void LiveView::refresh (float pitch)
     gate.setAlpha (gateKey->lit ? 1.0f : 0.4f);
     const bool tuning = processor.tuning.load();
     tuner->lit = tuning;
+    if (sceneBar->current != processor.getCurrentScene() || sceneBar->tuning != tuning || sceneBar->number != index + 1)
+    {
+        sceneBar->current = processor.getCurrentScene();
+        sceneBar->tuning = tuning;
+        sceneBar->number = index + 1;
+        sceneBar->repaint();
+    }
     tempo->lit = std::fmod (juce::Time::getMillisecondCounterHiRes(), 60000.0 / processor.currentBpm.load()) < 90.0;
     volume.setValue (processor.getVolume(), juce::dontSendNotification);
     for (auto* k : { preset.get(), gateKey.get(), tuner.get(), tempo.get() })
@@ -785,15 +981,18 @@ void LiveView::refresh (float pitch)
         status = now;
         repaint();
     }
+    // ponteiro do VU: -36 dB a 0 dB, com a inercia de um VU de verdade
+    const float level = juce::Decibels::gainToDecibels (processor.outputLevel.load(), -60.0f);
+    vu += (juce::jlimit (0.0f, 1.0f, (level + 36.0f) / 36.0f) - vu) * 0.3f;
     repaint (header); // medidores, BPM e CPU
 }
 
-namespace
+juce::AffineTransform LiveView::toScreen() const // pixels da referencia -> tela
 {
-// cada pedal tem seu tamanho, altura e inclinacao: board de verdade nao e regua
-constexpr float sizeOf[]   = { 0.93f, 0.90f, 1.06f, 1.00f, 0.95f };
-constexpr float dropOf[]   = { 0.012f, -0.014f, 0.004f, -0.006f, 0.018f };
-constexpr float tiltOf[]   = { -1.3f, 1.1f, -0.4f, 0.7f, -1.0f }; // graus
+    const float s = juce::jmin ((float) boardArea.getWidth() / boardW, (float) boardArea.getHeight() / boardH);
+    return juce::AffineTransform::translation (-boardOrigin.x, -boardOrigin.y).scaled (s)
+               .translated ((float) boardArea.getX() + ((float) boardArea.getWidth() - boardW * s) * 0.5f,
+                            (float) boardArea.getY() + ((float) boardArea.getHeight() - boardH * s) * 0.5f);
 }
 
 void LiveView::layoutPedals (bool animate)
@@ -801,29 +1000,22 @@ void LiveView::layoutPedals (bool animate)
     if (boardArea.isEmpty())
         return;
     const auto kinds = dragKind >= 0 ? dragOrder : shownKinds();
-    const auto area = boardArea.reduced (46, 0);
-    const float gap = 38.0f;
-    float units = 0.0f;
-    for (float v : sizeOf)
-        units += v;
-    const float base = juce::jmin (((float) area.getWidth() - 4 * gap) / units,
-                                   (float) (boardArea.getHeight() - 92) * 600.0f / 820.0f / 1.06f);
-    float total = gap * (float) juce::jmax (0, (int) kinds.size() - 1);
-    for (int k : kinds)
-        total += base * sizeOf[k];
-    float x = (float) area.getCentreX() - total * 0.5f;
-    for (int k : kinds)
+    // folgas da referencia: menor junto do delay, que tem as entradas por cima
+    auto gap = [] (int a, int b) { return b == delay ? 52.0f : a == delay ? 68.0f : a == comp && b == drive ? 88.0f : 92.0f; };
+    float span = 0.0f;
+    for (size_t i = 0; i < kinds.size(); ++i)
+        span += pedalRect[kinds[i]].getWidth() + (i > 0 ? gap (kinds[i - 1], kinds[i]) : 0.0f);
+    float x = 786.0f - span * 0.5f;
+    for (size_t i = 0; i < kinds.size(); ++i)
     {
-        const int width = juce::roundToInt (base * sizeOf[k]), height = width * 820 / 600;
-        const int y = juce::roundToInt ((float) boardArea.getCentreY() + 20.0f - (float) height * 0.5f
-                                        + dropOf[k] * (float) boardArea.getHeight());
-        const juce::Rectangle<int> target (juce::roundToInt (x), y, width, height);
-        x += (float) width + gap;
+        const int k = kinds[i];
+        if (i > 0)
+            x += gap (kinds[i - 1], k);
+        const auto target = pedalRect[k].withX (x).transformedBy (toScreen()).toNearestInt();
+        x += pedalRect[k].getWidth();
         if (k == dragKind)
             continue;
         auto& pedal = *pedals[(size_t) k];
-        pedal.setTransform (juce::AffineTransform::rotation (juce::degreesToRadians (tiltOf[k]),
-                                                             (float) target.getCentreX(), (float) target.getCentreY()));
         if (animate && isShowing())
             animator.animateComponent (&pedal, target, 1.0f, 140, false, 1.0, 0.0);
         else if (! animator.isAnimating (&pedal))
@@ -834,36 +1026,33 @@ void LiveView::layoutPedals (bool animate)
 void LiveView::resized()
 {
     auto area = getLocalBounds();
-    header = area.removeFromTop (100);
+    header = area.removeFromTop (72);
     strip = area.removeFromTop (60);
     footer = area.removeFromBottom (100);
-    boardArea = area.reduced (18, 6);
-    board = {};
+    boardArea = area.reduced (12, 4);
 
-    // barra fina no alto: BPM, TAP, CPU e MENU
-    auto bar = header.withHeight (26).withTrimmedRight (8);
-    menu->setBounds (bar.removeFromRight (82).reduced (2, 2));
-    bar.removeFromRight (84); // CPU
-    tap->setBounds (bar.removeFromRight (54).reduced (2, 2));
-    // linha principal: logo, preset, medidor e a chave LIVE / STUDIO
-    auto row = header.withTrimmedTop (36).withTrimmedBottom (18);
-    modeSwitch->setBounds (row.removeFromRight (230).withTrimmedRight (96).withSizeKeepingCentre (64, 26));
-    auto middle = juce::Rectangle<int> (juce::jmin (500, getWidth() - 630), row.getHeight())
-                      .withCentre ({ getWidth() / 2, row.getCentreY() });
-    meterArea = middle.removeFromRight (140);
-    middle.removeFromRight (12);
-    preset->setBounds (middle.withSizeKeepingCentre (middle.getWidth(), 38));
+    // uma linha so: logo, preset, IN/OUT, VU, BPM, TAP, CPU, MENU e LIVE / STUDIO
+    auto row = header.withSizeKeepingCentre (header.getWidth(), 36).withTrimmedRight (12).withTrimmedLeft (196);
+    auto toggleArea = row.removeFromRight (190);
+    modeSwitch->setBounds (toggleArea.withTrimmedLeft (84).removeFromLeft (46).withSizeKeepingCentre (46, 24));
+    menu->setBounds (row.removeFromRight (70).reduced (4, 2));
+    cpuArea = row.removeFromRight (72);
+    tap->setBounds (row.removeFromRight (50).reduced (2, 2));
+    bpmArea = row.removeFromRight (92).reduced (4, 2);
+    vuArea = getWidth() >= 1100 ? row.removeFromRight (108).withSizeKeepingCentre (100, 44) : juce::Rectangle<int>();
+    meterArea = row.removeFromRight (148).withSizeKeepingCentre (140, 38);
+    preset->setBounds (row.reduced (6, 0).withSizeKeepingCentre (juce::jmin (300, row.getWidth() - 12), 36));
 
     // aba do AMP & CAB pendurada no cabecalho
-    tabArea = juce::Rectangle<int> (360, 66).withCentre ({ getWidth() / 2, header.getBottom() + 24 });
-    auto tab = tabArea.withTrimmedTop (22).reduced (30, 2);
+    tabArea = juce::Rectangle<int> (360, 60).withCentre ({ getWidth() / 2, header.getBottom() + 30 });
+    auto tab = tabArea.withTrimmedTop (18).reduced (30, 2);
     tab.removeFromLeft (46); // "HEAD"
     ampKey->setBounds (tab.removeFromLeft (40));
     ampThumb = tab.removeFromLeft (74);
     tab.removeFromLeft (52); // "CAB"
     cabKey->setBounds (tab.removeFromLeft (40));
     cabThumb = tab.removeFromLeft (52);
-    restore->setBounds (boardArea.getRight() - 108, strip.getBottom() - 30, 104, 28);
+    restore->setBounds (boardArea.getRight() - 112, strip.getBottom() - 34, 104, 28);
 
     auto foot = footer.reduced (24, 8);
     auto left = foot.removeFromLeft (140);
@@ -878,6 +1067,9 @@ void LiveView::resized()
     auto keys = centre.withSizeKeepingCentre (centre.getWidth(), 40);
     tuner->setBounds (keys.removeFromLeft (keys.getWidth() / 2).reduced (6, 0));
     tempo->setBounds (keys.reduced (6, 0));
+
+    sceneBar->setBounds (footRect.transformedBy (toScreen()).toNearestInt());
+    sceneStyle->setBounds (juce::Rectangle<float> (1300, 566, 128, 38).transformedBy (toScreen()).toNearestInt());
 
     layoutPedals();
     tunerBox->setBounds (boardArea.withSizeKeepingCentre (520, juce::jmin (260, boardArea.getHeight())));
@@ -895,93 +1087,135 @@ void LiveView::mouseUp (const juce::MouseEvent& e)
         openZoom (-1);
 }
 
-// Case do pedalboard: borda gasta, fechos, trilhos com velcro e cantoneiras.
-void LiveView::paintBoard (juce::Graphics& g)
-{
-    const auto b = juce::Rectangle<float> ((float) boardArea.getWidth(), (float) boardArea.getHeight())
-                       .reduced (3.0f, 8.0f);
-    juce::Random random (7);
-    g.setColour (juce::Colours::black.withAlpha (0.5f));
-    g.fillRoundedRectangle (b.translated (0.0f, 4.0f), 16.0f);
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2e2b24), 0.0f, b.getY(),
-                                             juce::Colour (0xff15130f), 0.0f, b.getBottom(), false));
-    g.fillRoundedRectangle (b, 16.0f);
-    for (int i = 0; i < 90; ++i) // tolex gasto na borda
-    {
-        const bool horizontal = random.nextBool();
-        const float t = random.nextFloat(), edge = random.nextBool() ? 0.0f : 1.0f;
-        const float x = horizontal ? b.getX() + t * b.getWidth() : b.getX() + 3 + edge * (b.getWidth() - 12);
-        const float y = horizontal ? b.getY() + 3 + edge * (b.getHeight() - 10) : b.getY() + t * b.getHeight();
-        g.setColour (juce::Colour (0xffa08a5c).withAlpha (0.15f + 0.35f * random.nextFloat()));
-        g.fillEllipse (x, y, 2.0f + random.nextFloat() * 7.0f, 1.0f + random.nextFloat() * 2.5f);
-    }
-    const auto bed = b.reduced (18.0f);
-    g.setColour (juce::Colour (0xff0d0e0c));
-    g.fillRoundedRectangle (bed, 6.0f);
-    const float rail = bed.getHeight() / 4.0f;
-    for (int i = 0; i < 4; ++i)
-    {
-        const auto r = bed.withHeight (rail).translated (0.0f, rail * (float) i).reduced (8.0f, rail * 0.16f);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff24251f), 0.0f, r.getY(),
-                                                 juce::Colour (0xff171814), 0.0f, r.getBottom(), false));
-        g.fillRoundedRectangle (r, 4.0f);
-    }
-    g.setColour (juce::Colours::white.withAlpha (0.05f));
-    for (int i = 0; i < 2600; ++i)
-        g.fillRect (bed.getX() + random.nextFloat() * bed.getWidth(), bed.getY() + random.nextFloat() * bed.getHeight(), 1.5f, 1.5f);
-    for (float x : { 0.16f, 0.84f }) // fechos
-        for (float y : { b.getY() - 5.0f, b.getBottom() - 5.0f })
-        {
-            const juce::Rectangle<float> latch (b.getX() + x * b.getWidth() - 30.0f, y, 60.0f, 10.0f);
-            g.setGradientFill (juce::ColourGradient (juce::Colour (0xffa59d8a), 0.0f, latch.getY(),
-                                                     juce::Colour (0xff4a4537), 0.0f, latch.getBottom(), false));
-            g.fillRoundedRectangle (latch, 3.0f);
-        }
-    for (int i = 0; i < 4; ++i)
-    {
-        const bool rightSide = i % 2 == 1, bottom = i > 1;
-        const juce::Point<float> c (rightSide ? b.getRight() : b.getX(), bottom ? b.getBottom() : b.getY());
-        const float dx = rightSide ? -1.0f : 1.0f, dy = bottom ? -1.0f : 1.0f;
-        juce::Path corner;
-        corner.startNewSubPath (c.x + 4 * dx, c.y + 40 * dy);
-        corner.lineTo (c.x + 4 * dx, c.y + 16 * dy);
-        corner.quadraticTo (c.x + 4 * dx, c.y + 4 * dy, c.x + 16 * dx, c.y + 4 * dy);
-        corner.lineTo (c.x + 40 * dx, c.y + 4 * dy);
-        g.setColour (juce::Colour (0xff9c7a3a));
-        g.strokePath (corner, juce::PathStrokeType (9.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour (juce::Colour (0xffe8cd85).withAlpha (0.6f));
-        g.strokePath (corner, juce::PathStrokeType (2.0f));
-        g.setColour (juce::Colour (0xff4a3815));
-        g.fillEllipse (c.x + 11 * dx - 3, c.y + 11 * dy - 3, 6.0f, 6.0f);
-    }
-}
-
 namespace
 {
-void drawCable (juce::Graphics& g, const juce::Path& cable, float width = 7.0f)
+// cabo preto com um brilho fino, em pixels da referencia
+void drawCable (juce::Graphics& g, const juce::Path& cable, float width = 11.0f)
 {
-    const juce::PathStrokeType stroke (width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
-    g.setColour (juce::Colours::black.withAlpha (0.35f));
-    g.strokePath (cable, stroke, juce::AffineTransform::translation (3.0f, 5.0f)); // sombra
-    g.setColour (juce::Colour (0xff141414));
-    g.strokePath (cable, stroke);
-    g.setColour (juce::Colours::white.withAlpha (0.16f));
-    g.strokePath (cable, juce::PathStrokeType (1.4f), juce::AffineTransform::translation (-1.0f, -1.0f));
+    const juce::PathStrokeType::JointStyle joint = juce::PathStrokeType::curved;
+    const juce::PathStrokeType::EndCapStyle cap = juce::PathStrokeType::rounded;
+    g.setColour (juce::Colours::black.withAlpha (0.45f));
+    g.strokePath (cable, juce::PathStrokeType (width + 1.0f, joint, cap), juce::AffineTransform::translation (3.0f, 5.0f));
+    g.setColour (juce::Colour (0xff121212));
+    g.strokePath (cable, juce::PathStrokeType (width, joint, cap));
+    g.setColour (juce::Colour (0xff4a4a47));
+    g.strokePath (cable, juce::PathStrokeType (width * 0.22f, joint, cap), juce::AffineTransform::translation (-1.2f, -1.2f));
 }
 
-// plugue em L saindo da lateral do pedal
-void drawPlug (juce::Graphics& g, float x, float y, bool toRight, juce::Colour band)
+// plugue recortado: o ponto "anchor" da imagem vai para "at"; espelhado para o outro lado
+void drawPlug (juce::Graphics& g, const juce::Image& plug, juce::Point<float> anchor, juce::Point<float> at, bool mirrored)
 {
-    const float dir = toRight ? 1.0f : -1.0f;
-    const auto nut = juce::Rectangle<float> (7.0f, 15.0f).withCentre ({ x + 2.0f * dir, y });
-    const auto body = juce::Rectangle<float> (13.0f, 22.0f).withCentre ({ x + 11.0f * dir, y - 3.0f });
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xffc9c4b6), nut.getX(), nut.getY(),
-                                             juce::Colour (0xff57534a), nut.getRight(), nut.getBottom(), false));
-    g.fillRoundedRectangle (nut, 2.0f);
-    g.fillRoundedRectangle (body, 4.0f);
-    g.setColour (band);
-    g.fillRect (body.withHeight (4.0f));
+    g.setOpacity (1.0f);
+    g.drawImageTransformed (plug, juce::AffineTransform::translation (-anchor.x, -anchor.y)
+                                      .scaled (mirrored ? -1.0f : 1.0f, 1.0f).translated (at.x, at.y));
 }
+
+// onde o cabo entra em cada lado do pedal: plugue lateral (cabo sobe) ou por cima (delay)
+struct Jack
+{
+    juce::Point<float> base, tip, out; // base no pedal, ponta do plugue e direcao do cabo
+    bool top;
+};
+Jack jackOf (int kind, juce::Rectangle<float> r, bool output) // r em pixels da referencia
+{
+    if (kind == delay)
+    {
+        const juce::Point<float> base (r.getX() + (output ? 188.0f : 57.0f), r.getY());
+        const float side = output ? 1.0f : -1.0f;
+        return { base, base.translated (53.0f * side, -27.0f), { side, 0.0f }, true };
+    }
+    const float inY[] = { 97, 97, 106, 0, 69 }, outY[] = { 97, 163, 106, 0, 124 };
+    const float side = output ? 1.0f : -1.0f;
+    const juce::Point<float> base (output ? r.getRight() : r.getX(), r.getY() + (output ? outY[kind] : inY[kind]));
+    return { base, base.translated (29.5f * side, -51.0f), { 0.0f, -1.0f }, false };
+}
+}
+
+// Cabos e plugues, seguindo a posicao atual de cada pedal (pintados sob os pedais).
+void LiveView::paintWiring (juce::Graphics& g)
+{
+    const auto kinds = dragKind >= 0 ? dragOrder : shownKinds();
+    const auto side = art (ArtData::live_plug_side_png, ArtData::live_plug_side_pngSize),
+               top = art (ArtData::live_plug_top_png, ArtData::live_plug_top_pngSize),
+               dc = art (ArtData::live_plug_dc_png, ArtData::live_plug_dc_pngSize);
+    const auto screen = toScreen(), back = screen.inverted();
+    auto where = [this, back] (int k) { return pedals[(size_t) k]->getBounds().toFloat().transformedBy (back); };
+    auto plug = [&] (const Jack& j, bool output)
+    {
+        if (j.top)
+            drawPlug (g, top, { 55.0f, 39.0f }, j.base, output);
+        else
+            drawPlug (g, side, { 1.0f, 54.0f }, j.base, ! output);
+    };
+
+    juce::Graphics::ScopedSaveState save (g);
+    g.addTransform (screen);
+    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+
+    // sombra de cada caixa no board
+    for (int k : kinds)
+    {
+        juce::Path box;
+        box.addRoundedRectangle (where (k).reduced (3.0f), 12.0f);
+        juce::DropShadow (juce::Colours::black.withAlpha (0.85f), 22, { 5, 11 }).drawForPath (g, box);
+    }
+
+    // fontes dos pedais e os dois cabos do controlador
+    const float dcX[] = { 96, 92, 118, 112, 94 };
+    for (int k : kinds)
+    {
+        const auto r = where (k);
+        const juce::Point<float> base (r.getX() + dcX[k], r.getY());
+        juce::Path wire;
+        wire.startNewSubPath (base.translated (52.0f, -27.0f));
+        wire.cubicTo (base.translated (90.0f, -28.0f), base.translated (115.0f, -48.0f), { base.x + 145.0f, 70.0f });
+        drawCable (g, wire, 4.0f);
+        drawPlug (g, dc, { 55.0f, 38.0f }, base.translated (0.0f, 1.0f), true);
+    }
+    if (footswitch)
+        for (const float x : { 511.0f, 1000.0f })
+        {
+            juce::Path wire;
+            wire.startNewSubPath (x - 52.0f, 471.0f);
+            wire.cubicTo (x - 80.0f, 469.0f, x - 95.0f, 455.0f, x - 104.0f, 420.0f);
+            drawCable (g, wire, 7.0f);
+            drawPlug (g, dc, { 55.0f, 37.0f }, { x, 497.0f }, false);
+        }
+
+    if (! kinds.empty())
+    {
+        const auto first = jackOf (kinds.front(), where (kinds.front()), false);
+        juce::Path in; // cabo da guitarra, vindo por tras da moldura
+        in.startNewSubPath (first.tip);
+        in.cubicTo (first.tip + first.out * 55.0f, { first.tip.x + 50.0f, 92.0f }, { first.tip.x + 118.0f, 68.0f });
+        drawCable (g, in);
+        plug (first, false);
+    }
+    for (size_t i = 0; i + 1 < kinds.size(); ++i)
+    {
+        const auto a = jackOf (kinds[i], where (kinds[i]), true), b = jackOf (kinds[i + 1], where (kinds[i + 1]), false);
+        auto reach = [] (const Jack& from, const Jack& to)
+        {
+            if (from.top)
+                return 70.0f;
+            return to.top ? 75.0f : 105.0f; // laco em U entre dois plugues laterais
+        };
+        juce::Path cable;
+        cable.startNewSubPath (a.tip);
+        cable.cubicTo (a.tip + a.out * reach (a, b), b.tip + b.out * reach (b, a), b.tip);
+        drawCable (g, cable);
+        plug (a, true);
+        plug (b, false);
+        if (kinds[i] == drive) // fita azul no cabo, como na referencia
+        {
+            g.setColour (juce::Colour (0xff2c6fb7));
+            juce::Path band; // acompanha a curva do cabo
+            band.startNewSubPath (cable.getPointAlongPath (2.0f));
+            for (float d = 6.0f; d <= 34.0f; d += 4.0f)
+                band.lineTo (cable.getPointAlongPath (d));
+            g.strokePath (band, juce::PathStrokeType (14.0f, juce::PathStrokeType::curved));
+        }
+    }
 }
 
 void LiveView::paint (juce::Graphics& g)
@@ -993,8 +1227,6 @@ void LiveView::paint (juce::Graphics& g)
     g.setColour (juce::Colours::black.withAlpha (0.18f));
     g.fillRect (header);
     g.fillRect (footer);
-    g.setColour (juce::Colours::black.withAlpha (0.45f));
-    g.fillRect (header.withHeight (26));
     g.setColour (goldDim.withAlpha (0.55f));
     g.fillRect (header.withTrimmedTop (header.getHeight() - 1));
     g.fillRect (footer.withHeight (1));
@@ -1012,7 +1244,7 @@ void LiveView::paint (juce::Graphics& g)
         g.fillPath (tab);
         g.setColour (goldDim.withAlpha (0.6f));
         g.strokePath (tab, juce::PathStrokeType (1.0f));
-        text (g, "AMP & CAB (BYPASS)", t.withTrimmedTop (2.0f).withHeight (18.0f), 12.0f, cream);
+        text (g, "AMP & CAB (BYPASS)", t.withTrimmedTop (1.0f).withHeight (18.0f), 12.0f, cream);
         text (g, "HEAD", juce::Rectangle<float> ((float) ampKey->getX() - 48.0f, (float) ampKey->getY(), 44.0f,
                                                  (float) ampKey->getHeight()), 12.0f, cream);
         text (g, "CAB", juce::Rectangle<float> ((float) cabKey->getX() - 44.0f, (float) cabKey->getY(), 40.0f,
@@ -1027,18 +1259,18 @@ void LiveView::paint (juce::Graphics& g)
 
     g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
     g.setOpacity (1.0f);
-    g.drawImageWithin (logo, 20, 26, 190, 54, juce::RectanglePlacement::centred);
-    const juce::Rectangle<float> badge (66.0f, 79.0f, 98.0f, 17.0f);
+    g.drawImageWithin (logo, 16, 2, 170, 50, juce::RectanglePlacement::centred);
+    const juce::Rectangle<float> badge (56.0f, 52.0f, 90.0f, 16.0f);
     g.setColour (panel);
     g.fillRoundedRectangle (badge, 4.0f);
-    text (g, "LIVE MODE", badge, 11.5f, cream);
+    text (g, "LIVE MODE", badge, 11.0f, cream);
 
     const auto switchBounds = modeSwitch->getBounds().toFloat();
-    text (g, "LIVE MODE", switchBounds.withX (switchBounds.getX() - 106.0f).withWidth (100.0f), 14.0f, cream);
-    text (g, "STUDIO", switchBounds.withX (switchBounds.getRight() + 8.0f).withWidth (74.0f), 14.0f, cream);
+    text (g, "LIVE MODE", switchBounds.withX (switchBounds.getX() - 86.0f).withWidth (80.0f), 12.5f, cream);
+    text (g, "STUDIO", switchBounds.withX (switchBounds.getRight() + 6.0f).withWidth (60.0f), 12.5f, cream.withAlpha (0.55f));
 
-    // medidor: duas fileiras de barrinhas
-    const auto meter = meterArea.withSizeKeepingCentre (140, 38).toFloat();
+    // medidores IN / OUT: duas fileiras de barrinhas
+    const auto meter = meterArea.toFloat();
     g.setColour (juce::Colours::black.withAlpha (0.7f));
     g.fillRoundedRectangle (meter, 5.0f);
     for (int m = 0; m < 2; ++m)
@@ -1054,22 +1286,43 @@ void LiveView::paint (juce::Graphics& g)
             g.fillRect (meter.getX() + 32.0f + 4.1f * (float) i, y, 2.6f, 9.0f);
         }
     }
-    const auto tapBounds = tap->getBounds().toFloat();
-    text (g, "BPM: " + juce::String (juce::roundToInt (processor.currentBpm.load())),
-          tapBounds.translated (-92.0f, 0.0f).withWidth (90.0f), 12.5f, cream);
-    text (g, "CPU: " + juce::String (juce::roundToInt (processor.cpuLoad() * 100.0)) + "%",
-          tapBounds.withX (tapBounds.getRight() + 2.0f).withWidth (80.0f), 12.5f, cream);
+    if (! vuArea.isEmpty())
+        paintVu (g, vuArea.toFloat());
 
-    if (board.isNull())
-    {
-        board = juce::Image (juce::Image::ARGB, juce::jmax (1, boardArea.getWidth()), juce::jmax (1, boardArea.getHeight()), true);
-        juce::Graphics bg (board);
-        paintBoard (bg);
-    }
+    g.setColour (juce::Colours::black.withAlpha (0.45f));
+    g.fillRoundedRectangle (bpmArea.toFloat(), 5.0f);
+    text (g, "BPM: " + juce::String (juce::roundToInt (processor.currentBpm.load())), bpmArea.toFloat(), 13.0f, cream);
+    text (g, "CPU: " + juce::String (juce::roundToInt (processor.cpuLoad() * 100.0)) + "%", cpuArea.toFloat(), 12.5f, cream);
+
+    // o case, com a mesma proporcao da referencia
+    const auto board = art (ArtData::live_board_png, ArtData::live_board_pngSize);
     g.setOpacity (1.0f);
-    g.drawImageAt (board, boardArea.getX(), boardArea.getY());
+    g.drawImageTransformed (board, juce::AffineTransform::translation (boardOrigin.x, boardOrigin.y).followedBy (toScreen()));
 
     paintWiring (g);
+
+    if (shownKinds().empty())
+        text (g, "Board vazio: toque em + PEDAL", boardArea.toFloat(), 18.0f, cream.withAlpha (0.6f));
+    else if (dragKind >= 0) // arrastando: mostra onde o AMP entra na cadeia
+    {
+        int pre = 0;
+        for (int block : processor.getOrder())
+        {
+            if (block == CoroaAmpProcessor::ampBlock)
+                break;
+            pre += isRemoved (block) ? 0 : 1;
+        }
+        const auto& kinds = dragOrder;
+        const auto at = [this, &kinds] (int i) { return pedals[(size_t) kinds[(size_t) i]]->getBounds().toFloat(); };
+        const float x = pre <= 0 ? at (0).getX() - 20.0f
+                      : pre >= (int) kinds.size() ? at ((int) kinds.size() - 1).getRight() + 20.0f
+                                                  : (at (pre - 1).getRight() + at (pre).getX()) * 0.5f;
+        const auto plate = juce::Rectangle<float> (40.0f, 18.0f)
+                               .withCentre ({ x, juce::Point<float> (0, 462).transformedBy (toScreen()).y });
+        g.setColour (juce::Colour (0xffb9974a));
+        g.fillRoundedRectangle (plate, 3.0f);
+        text (g, "AMP", plate, 11.0f, dark);
+    }
 
     const float footY = (float) footer.getY(), footH = (float) footer.getHeight();
     text (g, "INPUT", { 24.0f, footY, 60.0f, footH }, 13.0f, cream);
@@ -1079,116 +1332,30 @@ void LiveView::paint (juce::Graphics& g)
           cream.withAlpha (0.75f));
 }
 
-// Cabos e etiquetas de fita, seguindo a posicao atual de cada pedal.
-void LiveView::paintWiring (juce::Graphics& g)
+// VU analogico de enfeite, movido pelo nivel de saida
+void LiveView::paintVu (juce::Graphics& g, juce::Rectangle<float> r) const
 {
-    const auto kinds = dragKind >= 0 ? dragOrder : shownKinds();
-    const float left = (float) boardArea.getX(), right = (float) boardArea.getRight();
-    auto jackY = [this] (int k, bool out)
+    g.setColour (juce::Colour (0xff3b3020));
+    g.fillRoundedRectangle (r, 4.0f);
+    const auto face = r.reduced (3.0f);
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff3dfa8), face.getCentreX(), face.getCentreY(),
+                                             juce::Colour (0xffb99a5c), face.getX(), face.getY(), true));
+    g.fillRect (face);
+    juce::Graphics::ScopedSaveState save (g);
+    g.reduceClipRegion (face.toNearestInt());
+    const juce::Point<float> pivot (face.getCentreX(), face.getBottom() + 14.0f);
+    const float radius = face.getHeight() + 6.0f, span = 0.82f;
+    for (int i = 0; i <= 10; ++i)
     {
-        const auto r = pedals[(size_t) k]->getBounds().toFloat();
-        return r.getY() + r.getHeight() * (out ? 0.30f : 0.36f) + (float) (k % 3) * 5.0f;
-    };
-    if (kinds.empty())
-        text (g, "Board vazio: toque em + PEDAL", boardArea.toFloat(), 18.0f, cream.withAlpha (0.6f));
-    else
-    {
-        // entrada (guitarra) e saida saindo pelas laterais do case
-        const auto first = pedals[(size_t) kinds.front()]->getBounds().toFloat();
-        const auto last = pedals[(size_t) kinds.back()]->getBounds().toFloat();
-        const float inY = jackY (kinds.front(), false), outY = jackY (kinds.back(), true);
-        juce::Path in, out;
-        in.startNewSubPath (left - 20.0f, (float) footer.getY() - 4.0f);
-        in.cubicTo (left + 14.0f, inY + 40.0f, first.getX() - 60.0f, inY - 60.0f, first.getX() - 12.0f, inY - 10.0f);
-        out.startNewSubPath (last.getRight() + 12.0f, outY - 10.0f);
-        out.cubicTo (last.getRight() + 60.0f, outY - 50.0f, right - 30.0f, outY + 50.0f, right + 20.0f, (float) footer.getY() - 8.0f);
-        drawCable (g, in);
-        drawCable (g, out);
-        drawPlug (g, first.getX(), inY, false, juce::Colour (0xff2b2b2b));
-        drawPlug (g, last.getRight(), outY, true, juce::Colour (0xffb23a2e));
+        const float a = -span + 2.0f * span * (float) i / 10.0f;
+        g.setColour (i > 7 ? juce::Colour (0xffb0321f) : juce::Colour (0xff2a2114));
+        g.drawLine ({ pivot.getPointOnCircumference (radius, a), pivot.getPointOnCircumference (radius + (i % 2 == 0 ? 6.0f : 4.0f), a) }, 1.2f);
     }
-    const juce::Colour bands[] = { juce::Colour (0xff2b2b2b), juce::Colour (0xff2b5fa8), juce::Colour (0xff6b5a2e), juce::Colour (0xff2b2b2b) };
-    for (size_t i = 0; i + 1 < kinds.size(); ++i)
-    {
-        const auto a = pedals[(size_t) kinds[i]]->getBounds().toFloat(), c = pedals[(size_t) kinds[i + 1]]->getBounds().toFloat();
-        const float ya = jackY (kinds[i], true), yc = jackY (kinds[i + 1], false);
-        const float loop = 46.0f + 14.0f * (float) (i % 3); // cada cabo com sua folga
-        juce::Path cable;
-        cable.startNewSubPath (a.getRight() + 12.0f, ya - 12.0f);
-        cable.cubicTo (a.getRight() + 2.0f, ya - loop * 1.7f, c.getX() + 8.0f, yc - loop * 1.5f, c.getX() - 12.0f, yc - 12.0f);
-        drawCable (g, cable);
-        drawPlug (g, a.getRight(), ya, true, bands[i % 4]);
-        drawPlug (g, c.getX(), yc, false, bands[(i + 1) % 4]);
-    }
-
-    // etiquetas de fita crepe escritas a mao; o AMP marca onde ele entra na cadeia
-    const auto order = processor.getOrder();
-    int pre = 0;
-    for (int block : order)
-    {
-        if (block == CoroaAmpProcessor::ampBlock)
-            break;
-        pre += isRemoved (block) ? 0 : 1;
-    }
-   #if JUCE_MAC || JUCE_IOS
-    const juce::String hand ("Marker Felt");
-   #elif JUCE_WINDOWS
-    const juce::String hand ("Segoe Print");
-   #else
-    const juce::String hand (juce::Font::getDefaultSansSerifFontName());
-   #endif
-    const juce::Colour inks[] = { juce::Colour (0xff7a2222), juce::Colour (0xff8a3b14), juce::Colour (0xff14305c),
-                                  juce::Colour (0xff14305c), juce::Colour (0xff3a2160) };
-    const float top = (float) boardArea.getY() + 30.0f;
-    for (size_t i = 0; i < kinds.size(); ++i)
-    {
-        const int k = kinds[i];
-        const auto r = pedals[(size_t) k]->getBounds().toFloat();
-        const float y = juce::jmax (top, r.getY() - 44.0f);
-        const juce::Rectangle<float> tape (r.getCentreX() - r.getWidth() * 0.48f, y + (float) (k % 2) * 3.0f,
-                                           r.getWidth() * 0.96f, 28.0f);
-        juce::Graphics::ScopedSaveState save (g);
-        g.addTransform (juce::AffineTransform::rotation (juce::degreesToRadians (-tiltOf[k] * 1.4f),
-                                                         tape.getCentreX(), tape.getCentreY()));
-        juce::Path torn;
-        torn.startNewSubPath (tape.getX(), tape.getY() + 1.0f);
-        torn.lineTo (tape.getRight() - 2.0f, tape.getY());
-        for (int t = 1; t <= 5; ++t)
-            torn.lineTo (tape.getRight() + (t % 2 == 0 ? -3.0f : 2.0f), tape.getY() + 5.6f * (float) t);
-        torn.lineTo (tape.getX() + 2.0f, tape.getBottom() - 1.0f);
-        for (int t = 4; t >= 1; --t)
-            torn.lineTo (tape.getX() + (t % 2 == 0 ? 3.0f : -2.0f), tape.getY() + 5.6f * (float) t);
-        torn.closeSubPath();
-        g.setColour (juce::Colours::black.withAlpha (0.3f));
-        g.fillPath (torn, juce::AffineTransform::translation (2.0f, 3.0f));
-        g.setColour (juce::Colour (0xffe6dcc0));
-        g.fillPath (torn);
-        g.setColour (inks[k]);
-        g.setFont (juce::FontOptions (hand, juce::jmin (16.0f, tape.getWidth() * 0.085f), juce::Font::bold));
-        g.drawFittedText (juce::String ((int) i + 1).paddedLeft ('0', 2) + " " + shortNames[k] + " - "
-                              + pedals[(size_t) k]->subtitle(), tape.toNearestInt().reduced (5, 0),
-                          juce::Justification::centred, 1, 0.75f);
-    }
-    if (dragKind >= 0 && draggedAway (dragKind))
-    {
-        const auto hint = juce::Rectangle<float> (240.0f, 28.0f)
-                              .withCentre ({ (float) boardArea.getCentreX(), (float) boardArea.getY() + 34.0f });
-        g.setColour (juce::Colour (0xffb23a2e));
-        g.fillRoundedRectangle (hint, 6.0f);
-        text (g, "SOLTE PARA REMOVER", hint, 14.0f, cream);
-    }
-
-    // plaquinha do AMP entre os pedais (antes = vai na entrada dele)
-    if (! kinds.empty())
-    {
-        const auto n = (int) kinds.size();
-        pre = juce::jlimit (0, n, pre);
-        const auto at = [this, &kinds] (int i) { return pedals[(size_t) kinds[(size_t) i]]->getBounds().toFloat(); };
-        const float x = pre == 0 ? at (0).getX() - 22.0f : pre == n ? at (n - 1).getRight() + 22.0f
-                                 : (at (pre - 1).getRight() + at (pre).getX()) * 0.5f;
-        const juce::Rectangle<float> plate (x - 18.0f, (float) boardArea.getBottom() - 46.0f, 36.0f, 18.0f);
-        g.setColour (juce::Colour (0xff9c7a3a));
-        g.fillRoundedRectangle (plate, 3.0f);
-        text (g, "AMP", plate, 11.0f, dark);
-    }
+    juce::Path red;
+    red.addCentredArc (pivot.x, pivot.y, radius, radius, 0.0f, span * 0.45f, span, true);
+    g.setColour (juce::Colour (0xffb0321f));
+    g.strokePath (red, juce::PathStrokeType (2.0f));
+    text (g, "VU", face.withTrimmedTop (face.getHeight() * 0.5f), 10.0f, juce::Colour (0xff2a2114));
+    g.setColour (juce::Colour (0xff1a140a));
+    g.drawLine ({ pivot, pivot.getPointOnCircumference (radius + 7.0f, -span + 2.0f * span * vu) }, 1.4f);
 }

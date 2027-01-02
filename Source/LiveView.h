@@ -16,6 +16,7 @@ public:
         std::function<void()> presets, menu, studio; // listas e volta ao STUDIO
         // tela completa de um bloco para ampliar (-1 = caixa), com a proporcao dela
         std::function<std::unique_ptr<juce::Component> (int, float& aspect)> zoom;
+        juce::StringArray sceneNames;
     };
 
     LiveView (CoroaAmpProcessor&, Actions);
@@ -32,6 +33,7 @@ private:
     struct Tuner;
     struct Zoom;
     struct Switch; // chave de alavanca (cabecote e gabinete)
+    struct Scenes; // cenas no board: botoes ou o desenho do controlador
     void layoutPedals (bool animate = false);
     std::vector<int> shownKinds() const; // pedais no board, na ordem da cadeia
     bool isRemoved (int block) const;
@@ -41,18 +43,22 @@ private:
     void dragPedal (int kind, int dx, int dy);
     bool draggedAway (int kind) const;
     void dropPedal (int kind);
-    void paintBoard (juce::Graphics&);
+    void paintVu (juce::Graphics&, juce::Rectangle<float>) const;
+    juce::AffineTransform toScreen() const;
     void paintWiring (juce::Graphics&);
     bool isOn (const char* id) const;
     void toggle (const char* id);
 
     CoroaAmpProcessor& processor;
     Actions actions;
-    juce::Image logo, amp, cab, board; // board: fundo desenhado uma vez por tamanho
+    juce::Image logo, amp, cab;
     std::array<std::unique_ptr<LivePedal>, 5> pedals;
     std::unique_ptr<Key> preset, tap, menu, modeSwitch, tuner, tempo, restore;
     std::unique_ptr<Switch> ampKey, cabKey;
     std::unique_ptr<Tuner> tunerBox;
+    std::unique_ptr<Scenes> sceneBar;
+    std::unique_ptr<Key> sceneStyle;
+    bool footswitch = false;
     std::unique_ptr<Zoom> zoomBox;
     juce::ComponentAnimator animator;
     int dragKind = -1;
@@ -61,7 +67,8 @@ private:
     juce::Slider input, gate, volume;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> inputA, gateA;
     std::unique_ptr<Key> gateKey;
-    juce::Rectangle<int> header, strip, boardArea, footer, ampThumb, cabThumb, meterArea, tabArea, presetLine;
+    juce::Rectangle<int> header, strip, boardArea, footer, ampThumb, cabThumb, meterArea, tabArea, presetLine, vuArea, bpmArea, cpuArea;
+    float vu = 0.0f;
     juce::String status;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LiveView)
 };

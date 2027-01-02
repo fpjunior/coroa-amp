@@ -1332,6 +1332,8 @@ void CoroaAmpEditor::setLive (bool shouldBeLive)
                     });
             };
             actions.studio = [this] { setLive (false); };
+            for (int i = 0; i < CoroaAmpProcessor::numScenes; ++i)
+                actions.sceneNames.add (sceneNames[i]);
             actions.zoom = [this] (int block, float& aspect) -> std::unique_ptr<juce::Component>
             {
                 aspect = 600.0f / 820.0f;

@@ -96,6 +96,18 @@ void CoroaAmpProcessor::setVolume (float db)
     volumeFile().replaceWithText (juce::String (volumeDb.load(), 1));
 }
 
+bool CoroaAmpProcessor::footswitchView() const
+{
+    return volumeFile().getSiblingFile ("footswitch.txt").loadFileAsString() != "0"; // padrao: o controlador
+}
+
+void CoroaAmpProcessor::setFootswitchView (bool on)
+{
+    const auto file = volumeFile().getSiblingFile ("footswitch.txt");
+    file.getParentDirectory().createDirectory();
+    file.replaceWithText (on ? "1" : "0");
+}
+
 CoroaAmpProcessor::~CoroaAmpProcessor()
 {
     cancelPendingUpdate();

@@ -97,6 +97,9 @@ public:
     static constexpr float minVolumeDb = -40.0f, maxVolumeDb = 12.0f, volumeTrimDb = -8.0f;
     float getVolume() const { return volumeDb.load(); }
     void setVolume (float db);
+    // Modo Live: cenas desenhadas como o controlador de pe (preferencia do aparelho)
+    bool footswitchView() const;
+    void setFootswitchView (bool);
     void selectReverbType (int type);
     void selectDriveType (int type);
 

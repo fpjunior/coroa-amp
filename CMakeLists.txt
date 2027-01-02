@@ -101,7 +101,20 @@ juce_add_binary_data(CoroaArt NAMESPACE ArtData HEADER_NAME ArtData.h SOURCES
     assets/img/pedal_drive.png
     assets/img/pedal_mod.png
     assets/img/pedal_reverb.png
-    assets/img/fundo.jpg)
+    assets/img/fundo.jpg
+    assets/img/live/live_board.png
+    assets/img/live/live_comp.png
+    assets/img/live/live_drive.png
+    assets/img/live/live_mod.png
+    assets/img/live/live_delay.png
+    assets/img/live/live_reverb.png
+    assets/img/live/live_foot.png
+    assets/img/live/live_knob_black.png
+    assets/img/live/live_knob_gold.png
+    assets/img/live/live_knob_silver.png
+    assets/img/live/live_plug_side.png
+    assets/img/live/live_plug_top.png
+    assets/img/live/live_plug_dc.png)
 set_target_properties(CoroaArt PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(CoroaAmp PRIVATE CoroaArt)
 

@@ -182,3 +182,7 @@ na esquerda, uma no meio e uma na direita.
   Excluir pedal da cadeia. **+ PEDAL** coloca de volta. Vale por preset (clique SALVAR no MENU).
 - Footswitch/LED liga e desliga; os knobs pequenos tambem ajustam direto.
 - **GATE** (botao) liga/desliga o noise gate; e salvo em cada preset.
+- **Cenas no board:** o desenho do controlador de pe vem ligado (chaves 1-4 =
+  CLEAN, CRUNCH, SOLO, AMBIENTE; 1+2 = DRIVE; 3+4 = afinador). O botao **BOTOES**
+  troca por botoes A-E. Para o pedal fisico comandar, botao direito em cada chave >
+  MIDI Learn e pise nela.

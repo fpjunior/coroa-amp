@@ -27,6 +27,8 @@ for f in sorted((nam / "NAM").rglob("*.cpp")):
 for name in ("amp.png cab.png knob.png chave.png knob_pedal.png pedal_delay.png logo.png pedal_comp.png "
              "pedal_drive.png pedal_mod.png pedal_reverb.png fundo.jpg").split():
     add(root / "assets" / "img" / name, resource=True)
+for f in sorted((root / "assets" / "img" / "live").glob("*.png")):
+    add(f, resource=True)
 add(root / "assets" / "img" / "icone.png")
 icon = files[-1].split('"')[1]
 # presets que vao dentro do app
