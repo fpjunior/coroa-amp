@@ -45,6 +45,8 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     std::atomic<double> currentDelayMs { 375.0 }; // tempo em uso, para o pedal de delay
     std::atomic<double> currentBpm { 160.0 };     // andamento: da DAW ou do TAP
+    double cpuLoad() const { return loadMeter.getLoadAsProportion(); } // 0..1
+    bool liveView = false; // janela no Modo Live (so interface, fora do preset)
     std::atomic<float> inputLevel { 0.0f };  // pico de entrada p/ medidor
     std::atomic<float> outputLevel { 0.0f }; // pico de saida p/ medidor
 
@@ -167,6 +169,7 @@ private:
     void setCabEnabled (bool);
 
     NamSlot nam;
+    juce::AudioProcessLoadMeasurer loadMeter;
     TopBoostAmp topBoost;
     CleanBoutiqueAmp cleanBoutique;
     BritChimeAmp britChime;

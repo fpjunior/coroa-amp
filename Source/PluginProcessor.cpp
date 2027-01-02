@@ -464,6 +464,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "gate", 1 }, "Gate",
         juce::NormalisableRange<float> (-90.0f, -30.0f, 0.5f), -65.0f));
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "gateOn", 1 }, "Gate On", true));
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "delayTime", 1 }, "Delay Time",
         juce::NormalisableRange<float> (60.0f, 1200.0f, 1.0f), 375.0f));
@@ -559,6 +561,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout CoroaAmpProcessor::createLay
 void CoroaAmpProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     using Coefs = juce::dsp::IIR::Coefficients<float>;
+    loadMeter.reset (sampleRate, samplesPerBlock);
     currentSampleRate = sampleRate;
     maxBlockSize = juce::jmax (16, samplesPerBlock);
     work.setSize (2, maxBlockSize);
@@ -679,6 +682,7 @@ bool CoroaAmpProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
 
 void CoroaAmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
+    const juce::AudioProcessLoadMeasurer::ScopedTimer timer (loadMeter, buffer.getNumSamples());
     if (cleanTest.load()) // nada de amp nem efeitos: se estalar aqui, o problema e o audio do aparelho
     {
         const int total = buffer.getNumSamples();
@@ -1036,6 +1040,7 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
     inGain.setTargetValue (juce::Decibels::decibelsToGain (param ("inputGain")));
 
     // ---------- noise gate (detecta a guitarra limpa) ----------
+    const bool gateOn = param ("gateOn") > 0.5f;
     const float threshold = juce::Decibels::decibelsToGain (param ("gate"));
     const float envFall = (float) std::exp (-1.0 / (0.050 * currentSampleRate));
     const float open    = (float) (1.0 - std::exp (-1.0 / (0.001 * currentSampleRate)));
@@ -1043,7 +1048,7 @@ void CoroaAmpProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
     for (int i = 0; i < num; ++i)
     {
         gateEnv = juce::jmax (std::abs (x[i]), gateEnv * envFall);
-        const float target = gateEnv > threshold ? 1.0f : 0.0f;
+        const float target = ! gateOn || gateEnv > threshold ? 1.0f : 0.0f;
         gateGain += (target - gateGain) * (target > gateGain ? open : close);
         x[i] *= gateGain * inGain.getNextValue();
     }

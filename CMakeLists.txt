@@ -54,6 +54,7 @@ juce_add_plugin(CoroaAmp
 
 target_sources(CoroaAmp PRIVATE
     Source/DelayPanel.cpp
+    Source/LiveView.cpp
     Source/MidiMap.cpp
     Source/ModPanel.cpp
     Source/NamSlot.cpp

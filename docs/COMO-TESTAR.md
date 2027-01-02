@@ -171,3 +171,10 @@ na esquerda, uma no meio e uma na direita.
 2. Abra `Coroa Amp.exe`, clique em **Options > Audio/MIDI Settings**.
 3. Em **Audio device type** escolha **ASIO** e selecione o driver da interface.
 4. Desmarque **Mute audio input**.
+
+## Modo Live (pedalboard)
+- Botao **LIVE** no topo abre; **STUDIO** volta.
+- Pedais na ordem da cadeia: clique no footswitch/LED liga e desliga, os knobs
+  ajustam direto e duplo clique no corpo abre o pedal no STUDIO.
+- **GATE** (botao) liga/desliga o noise gate. Ligado/desligado e o nivel sao
+  salvos em cada preset (clique SALVAR).

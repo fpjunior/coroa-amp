@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "LiveView.h"
 #include "ArtData.h"
 #include "DelayPanel.h"
 #include "MidiTargets.h"
@@ -263,7 +264,7 @@ struct CoroaAmpEditor::Impl
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modelAttachment;
 
     juce::TextButton prev { "<" }, next { ">" }, preset, saveButton { "SALVAR" };
-    MidiButton mute { "MUTE" }, power;
+    MidiButton mute { "MUTE" };
     TapButton tapButton, midiButton; // com a luzinha de tempo / de MIDI recebido
     RightClick rightClick;
     juce::TextButton loadNam { "Carregar captura" }, clearNam { "X" }, loadIr { "Carregar IR" };
@@ -274,7 +275,8 @@ struct CoroaAmpEditor::Impl
 
     std::unique_ptr<DelayPanel> delayPanel;
     std::unique_ptr<ModPanel> modPanel;
-    juce::TextButton moveLeft, moveRight;
+    std::unique_ptr<LiveView> live;
+    MidiButton liveButton { "LIVE" }, gateButton { "GATE" };
     std::unique_ptr<PedalPanel> compPanel, drivePanel;
     std::unique_ptr<ReverbPanel> reverbPanel;
     std::array<ChainTile, 8> tiles; // indice = View
@@ -397,12 +399,14 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     addAndMakeVisible (impl->volumeLabel);
 
     for (juce::Button* b : std::initializer_list<juce::Button*> { &impl->prev, &impl->next, &impl->preset, &impl->saveButton,
-                             &impl->mute, &impl->power, &impl->loadNam, &impl->clearNam, &impl->loadIr, &impl->midiButton })
+                             &impl->mute, &impl->liveButton, &impl->gateButton, &impl->loadNam, &impl->clearNam, &impl->loadIr, &impl->midiButton })
         addAndMakeVisible (*b);
     impl->prev.onClick = [this] { stepPreset (-1); };
     impl->next.onClick = [this] { stepPreset (1); };
     impl->preset.onClick = [this] { presetMenu(); };
     impl->saveButton.onClick = [this] { save (processor.getPresetName().isEmpty()); };
+    impl->liveButton.onClick = [this] { setLive (true); };
+    impl->gateButton.getProperties().set ("midi", "gateOn");
     impl->midiButton.setButtonText ("   MIDI");
     impl->midiButton.onClick = [this] { midiMapMenu(); };
     impl->tapButton.setTriggeredOnMouseDown (true); // marca o tempo na hora do toque
@@ -433,21 +437,11 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
             param->setValueNotifyingHost (param->getValue() > 0.5f ? 0.0f : 1.0f);
         refresh();
     };
-    impl->power.onClick = [this, toggle]
-    {
-        if (view == View::tuner) { processor.tuning = ! processor.tuning.load(); refresh(); }
-        else toggle (onParams[(int) view]);
-    };
+    impl->gateButton.onClick = [toggle] { toggle ("gateOn"); };
 
     impl->delayPanel = std::make_unique<DelayPanel> (processor);
     impl->modPanel = std::make_unique<ModPanel> (processor);
     addChildComponent (*impl->modPanel);
-    impl->moveLeft.setButtonText (juce::String::fromUTF8 ("\xe2\x97\x80"));
-    impl->moveRight.setButtonText (juce::String::fromUTF8 ("\xe2\x96\xb6"));
-    impl->moveLeft.onClick = [this] { moveBlock (-1); };
-    impl->moveRight.onClick = [this] { moveBlock (1); };
-    addAndMakeVisible (impl->moveLeft);
-    addAndMakeVisible (impl->moveRight);
     impl->compPanel = std::make_unique<PedalPanel> (processor, art (ArtData::pedal_comp_png, ArtData::pedal_comp_pngSize),
         "COMP", juce::Colour (0xffffc9c4), "compOn", std::vector<PedalPanel::Knob> {
             { "compSustain", "SUSTAIN", 162, 142 }, { "compLevel", "LEVEL", 438, 142 },
@@ -541,6 +535,8 @@ CoroaAmpEditor::CoroaAmpEditor (CoroaAmpProcessor& p)
     setResizeLimits (1040, 720, 1600, 1080);
     setSize (1180, 800);
     showView (View::amp);
+    if (processor.liveView)
+        setLive (true);
    #if JUCE_ANDROID
     startTimerHz (12); // menos redesenho, sobra processador para o som
    #else
@@ -573,8 +569,6 @@ void CoroaAmpEditor::showView (View next)
     impl->drivePanel->setVisible (view == View::drive);
     impl->delayPanel->setVisible (view == View::delay);
     impl->modPanel->setVisible (view == View::mod);
-    impl->moveLeft.setVisible (view != View::tuner);
-    impl->moveRight.setVisible (view != View::tuner);
     impl->reverbPanel->setVisible (view == View::reverb);
     refresh();
 }
@@ -586,7 +580,10 @@ void CoroaAmpEditor::timerCallback()
         const float f = processor.detectPitch();
         pitch = f;
     }
-    refresh();
+    if (processor.liveView && impl->live != nullptr)
+        impl->live->refresh (pitch); // o STUDIO fica escondido atras: nao redesenha
+    else
+        refresh();
 }
 
 // Sincroniza a interface com o estado do plugin.
@@ -649,9 +646,10 @@ void CoroaAmpEditor::refresh()
         t.repaint();
     }
 
-    const bool viewOn = view == View::tuner ? tuning : on (onParams[(int) view]);
-    impl->power.setButtonText (viewOn ? "LIGADO" : "DESLIGADO");
-    impl->power.setToggleState (viewOn, juce::dontSendNotification);
+    const bool gateOn = on ("gateOn");
+    impl->gateButton.setToggleState (gateOn, juce::dontSendNotification);
+    impl->knobs[7].setAlpha (gateOn ? 1.0f : 0.4f);
+    impl->volume.setValue (processor.getVolume(), juce::dontSendNotification);
     impl->mute.setToggleState (processor.muted.load(), juce::dontSendNotification);
     const double bpm = processor.currentBpm.load(); // pisca no tempo
     impl->tapButton.setButtonText ("   TAP  " + juce::String (juce::roundToInt (bpm)));
@@ -661,7 +659,6 @@ void CoroaAmpEditor::refresh()
     impl->midiButton.beat = processor.midiStatusTime != 0 // pisca a cada mensagem do controlador
                          && juce::Time::getMillisecondCounter() - processor.midiStatusTime < 150;
     impl->midiButton.repaint();
-    impl->power.getProperties().set ("midi", view == View::tuner ? "tuner" : onParams[(int) view]);
 
     const auto files = CoroaAmpProcessor::presetFiles();
     const auto name = processor.getPresetName();
@@ -1023,7 +1020,6 @@ void CoroaAmpEditor::resized()
     auto area = getLocalBounds();
     headerArea = area.removeFromTop (62);
     chainArea  = area.removeFromTop (138);
-    titleArea  = area.removeFromTop (44);
     scenesArea = area.removeFromBottom (96);
     ioArea     = area.removeFromBottom (64);
     mainArea   = area;
@@ -1031,16 +1027,18 @@ void CoroaAmpEditor::resized()
     // topo: navegacao de presets, salvar, mute
     auto top = headerArea.withTrimmedLeft (230).reduced (0, 14);
     impl->prev.setBounds (top.removeFromLeft (40));
-    impl->preset.setBounds (top.removeFromLeft (200));
+    impl->preset.setBounds (top.removeFromLeft (170));
     impl->next.setBounds (top.removeFromLeft (40));
     top.removeFromLeft (16);
-    impl->saveButton.setBounds (top.removeFromLeft (90));
-    top.removeFromLeft (10);
-    impl->mute.setBounds (top.removeFromLeft (70));
-    top.removeFromLeft (10);
-    impl->tapButton.setBounds (top.removeFromLeft (96));
-    top.removeFromLeft (10);
-    impl->midiButton.setBounds (top.removeFromLeft (70));
+    impl->saveButton.setBounds (top.removeFromLeft (78));
+    top.removeFromLeft (8);
+    impl->mute.setBounds (top.removeFromLeft (62));
+    top.removeFromLeft (8);
+    impl->tapButton.setBounds (top.removeFromLeft (86));
+    top.removeFromLeft (8);
+    impl->midiButton.setBounds (top.removeFromLeft (64));
+    top.removeFromLeft (8);
+    impl->liveButton.setBounds (top.removeFromLeft (64));
 
     auto chain = chainArea.reduced (60, 0).withTrimmedTop (24);
     const int gap = 20, w = juce::jmin (108, (chain.getWidth() - 6 * gap) / 7);
@@ -1052,16 +1050,12 @@ void CoroaAmpEditor::resized()
     }
     layoutChain();
 
-    auto moveArea = titleArea.withTrimmedLeft (titleArea.getWidth() - 246).withWidth (92).reduced (0, 9);
-    impl->moveLeft.setBounds (moveArea.removeFromLeft (44));
-    impl->moveRight.setBounds (moveArea.removeFromRight (44));
-
-    impl->power.setBounds (titleArea.withTrimmedLeft (titleArea.getWidth() - 150).reduced (20, 8));
-
-    impl->modelBox.setBounds (titleArea.withTrimmedLeft (490).withWidth (180).reduced (0, 9));
-    auto cutArea = titleArea.withTrimmedLeft (690).withWidth (100);
-    impl->labels[9].setBounds (cutArea.removeFromLeft (46));
-    impl->knobs[9].setBounds (cutArea.removeFromLeft (44));
+    // modelo do amp e CUT no canto da area central
+    auto corner = mainArea.withHeight (44).reduced (16, 8);
+    impl->modelBox.setBounds (corner.removeFromLeft (180));
+    corner.removeFromLeft (16);
+    impl->labels[9].setBounds (corner.removeFromLeft (46));
+    impl->knobs[9].setBounds (corner.removeFromLeft (44));
 
     const auto amp = fit (mainArea, 1040.0f, 484.0f);
     auto panel = onAmp (amp, 180, 312, 540, 108);
@@ -1090,7 +1084,12 @@ void CoroaAmpEditor::resized()
         impl->knobs[i].setBounds (r.removeFromLeft (52));
     };
     placeKnob (6, io.removeFromLeft (110));
-    placeKnob (7, io.removeFromRight (110));
+    {
+        auto gateArea = io.removeFromRight (118);
+        impl->labels[7].setVisible (false); // o proprio botao diz GATE e liga/desliga
+        impl->gateButton.setBounds (gateArea.removeFromLeft (64).withSizeKeepingCentre (60, 28));
+        impl->knobs[7].setBounds (gateArea.removeFromLeft (52));
+    }
     auto files = io.withSizeKeepingCentre (juce::jmin (560, io.getWidth()), 30);
     auto ir = files;
     impl->loadNam.setBounds (files.removeFromLeft (150));
@@ -1110,6 +1109,74 @@ void CoroaAmpEditor::resized()
         c.setBounds (row.removeFromLeft (cw));
     impl->tapCard.setBounds (row.removeFromLeft (cw));
     impl->tunerCard.setBounds (row.removeFromLeft (cw));
+    if (impl->live != nullptr)
+        impl->live->setBounds (getLocalBounds());
+}
+
+// STUDIO <-> LIVE: a mesma engine e os mesmos parametros, so muda a tela.
+void CoroaAmpEditor::setLive (bool shouldBeLive)
+{
+    processor.liveView = shouldBeLive;
+    if (shouldBeLive)
+    {
+        if (impl->live == nullptr)
+        {
+            LiveView::Actions actions;
+            actions.stepPreset = [this] (int delta) { stepPreset (delta); };
+            actions.presets = [this] { presetMenu(); };
+            actions.menu = [this]
+            {
+                juce::PopupMenu menu;
+                menu.addItem (1, "Salvar preset");
+                menu.addItem (2, "Presets...");
+                menu.addItem (3, "Mapear MIDI...");
+                menu.addItem (4, "Voltar ao STUDIO");
+                menu.showMenuAsync (juce::PopupMenu::Options(),
+                    [safe = juce::Component::SafePointer<CoroaAmpEditor> (this)] (int choice)
+                    {
+                        if (safe == nullptr) return;
+                        if (choice == 1) safe->save (safe->processor.getPresetName().isEmpty());
+                        if (choice == 2) safe->presetMenu();
+                        if (choice == 3) safe->midiMapMenu();
+                        if (choice == 4) safe->setLive (false);
+                    });
+            };
+            actions.studio = [this] { setLive (false); };
+            actions.edit = [this] (int block)
+            {
+                auto target = View::cab;
+                for (int v = 1; v < 8; ++v)
+                    if (block >= 0 && blockOfView[v] == block)
+                    {
+                        target = (View) v;
+                        break;
+                    }
+                processor.tuning = false;
+                setLive (false);
+                showView (target);
+            };
+            impl->live = std::make_unique<LiveView> (processor, std::move (actions));
+            addChildComponent (*impl->live);
+        }
+        impl->live->setBounds (getLocalBounds());
+        impl->live->refresh (pitch);
+        impl->live->toFront (false);
+        if (isShowing())
+            impl->animator.fadeIn (impl->live.get(), 180);
+        else
+            impl->live->setVisible (true);
+    }
+    else if (impl->live != nullptr)
+    {
+        if (isShowing())
+            impl->animator.fadeOut (impl->live.get(), 180);
+        else
+            impl->live->setVisible (false);
+        if (processor.tuning.load())
+            showView (View::tuner);
+        else
+            showView (view == View::tuner ? View::amp : view);
+    }
 }
 
 // Faixa sobre o titulo da cadeia so enquanto aprende (e a confirmacao).
@@ -1258,31 +1325,15 @@ void CoroaAmpEditor::dropBlock (int tile)
     repaint (chainArea);
 }
 
-// Setas: troca o bloco aberto com o vizinho.
-void CoroaAmpEditor::moveBlock (int step)
-{
-    auto order = processor.getOrder();
-    for (int i = 0; i < (int) order.size(); ++i)
-        if (order[(size_t) i] == blockOfView[(int) view])
-        {
-            const int other = i + step;
-            if (other >= 0 && other < (int) order.size())
-                std::swap (order[(size_t) i], order[(size_t) other]);
-            break;
-        }
-    processor.setOrder (order);
-    refresh();
-}
-
 void CoroaAmpEditor::paint (juce::Graphics& g)
 {
     g.fillAll (bgDark);
     g.drawImage (impl->back, getLocalBounds().toFloat(), juce::RectanglePlacement::fillDestination);
     g.setColour (juce::Colours::black.withAlpha (0.28f));
-    for (auto r : { headerArea, titleArea, ioArea })
+    for (auto r : { headerArea, ioArea })
         g.fillRect (r);
     g.setColour (goldDim.withAlpha (0.35f));
-    for (auto r : { chainArea, titleArea, ioArea, scenesArea })
+    for (auto r : { chainArea, ioArea, scenesArea })
         g.fillRect (r.withHeight (1));
 
     g.setColour (gold);
@@ -1333,15 +1384,6 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
             }
     }
 
-    const char* titles[][2] = { { "AFINADOR", "Cromatico" }, { "PEDAL", "Coroa Comp" }, { "PEDAL", "Coroa Drive" }, { "AMPLIFICADOR", "Coroa Amp" },
-                                { "CAIXA", "Coroa 2x12" }, { "PEDAL", "Coroa Mod" }, { "PEDAL", "Coroa Delay" }, { "PEDAL", "Coroa Verb" } };
-    g.setColour (gold);
-    g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-    g.drawText (titles[(int) view][0], titleArea.withTrimmedLeft (22).withWidth (130), juce::Justification::centredLeft);
-    g.setColour (cream);
-    g.setFont (juce::FontOptions (19.0f, juce::Font::bold));
-    g.drawText (titles[(int) view][1], titleArea.withTrimmedLeft (170).withWidth (300), juce::Justification::centredLeft);
-
     g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
     if (view == View::amp)
     {
@@ -1368,39 +1410,7 @@ void CoroaAmpEditor::paint (juce::Graphics& g)
     }
     else if (view == View::tuner)
     {
-        const auto box = mainArea.withSizeKeepingCentre (520, juce::jmin (260, mainArea.getHeight() - 20)).toFloat();
-        g.setColour (juce::Colours::black.withAlpha (0.6f));
-        g.fillRoundedRectangle (box, 16.0f);
-        g.setColour (goldDim);
-        g.drawRoundedRectangle (box, 16.0f, 1.5f);
-        juce::String note = "-", info = processor.tuning.load() ? "toque uma corda" : "clique em LIGADO para afinar";
-        float cents = 0.0f;
-        if (processor.tuning.load() && pitch > 0.0f)
-        {
-            const float midi = 69.0f + 12.0f * std::log2 (pitch / 440.0f);
-            const int nearest = juce::roundToInt (midi);
-            cents = (midi - (float) nearest) * 100.0f;
-            const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-            note = names[((nearest % 12) + 12) % 12];
-            info = juce::String (pitch, 1) + " Hz";
-        }
-        const bool inTune = note != "-" && std::abs (cents) < 4.0f;
-        g.setColour (inTune ? ledGreen : cream);
-        g.setFont (juce::FontOptions (96.0f, juce::Font::bold));
-        g.drawText (note, box.withTrimmedBottom (box.getHeight() * 0.42f), juce::Justification::centred);
-        const float lineY = box.getY() + box.getHeight() * 0.72f, half = box.getWidth() * 0.4f;
-        for (int c = -50; c <= 50; c += 10)
-        {
-            g.setColour (c == 0 ? ledGreen : cream.withAlpha (0.35f));
-            g.fillRect (box.getCentreX() + half * (float) c / 50.0f - 1.0f, lineY - 10.0f, 2.0f, c == 0 ? 24.0f : 18.0f);
-        }
-        if (note != "-")
-        {
-            g.setColour (inTune ? ledGreen : gold);
-            g.fillEllipse (box.getCentreX() + half * juce::jlimit (-50.0f, 50.0f, cents) / 50.0f - 9.0f, lineY - 7.0f, 18.0f, 18.0f);
-        }
-        g.setColour (cream.withAlpha (0.7f));
-        g.setFont (juce::FontOptions (14.0f));
-        g.drawText (info, box.withTrimmedTop (box.getHeight() - 40.0f), juce::Justification::centred);
+        drawTuner (g, mainArea.withSizeKeepingCentre (520, juce::jmin (260, mainArea.getHeight() - 20)).toFloat(),
+                   processor.tuning.load(), pitch);
     }
 }

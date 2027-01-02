@@ -16,6 +16,7 @@ public:
     void resized() override;
     void showView (View);
     void tick() { timerCallback(); }
+    void setLive (bool shouldBeLive);
 
 private:
     struct Impl;
@@ -31,7 +32,6 @@ private:
     void dropBlock (int tile);
     void previewDrag (int tile);
     CoroaAmpProcessor::Order orderForDrag (int tile) const;
-    void moveBlock (int step);
     void stepPreset (int delta);
     void presetMenu();
     void importPreset();
@@ -45,6 +45,6 @@ private:
     float pitch = 0.0f;
     int ticks = 0;
 
-    juce::Rectangle<int> headerArea, chainArea, titleArea, mainArea, ioArea, scenesArea;
+    juce::Rectangle<int> headerArea, chainArea, mainArea, ioArea, scenesArea;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CoroaAmpEditor)
 };
